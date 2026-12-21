@@ -1,3 +1,4 @@
+import {useFilePage} from './file-page.ts';
 import {AreaOverview} from './applications.tsx';
 import {useState} from 'react';
 import {ChevronRight, Clock3, Folder, Search, HardDrive} from 'lucide-react';
@@ -40,6 +41,7 @@ import {
   Viewer,
   usePortal,
 } from './ui.tsx';
+import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
 
@@ -66,7 +68,7 @@ function ResearchList({list}: {list: Experiment[]}) {
           <tbody>
             {list.slice(current * limit, (current + 1) * limit).map((e) => {
               const href = link('experiments', e.key);
-              const total = files(e).length;
+              const total = e.artifact_count ?? files(e).length;
               return (
                 <tr key={e.key}>
                   <td>
@@ -243,6 +245,22 @@ export function ProjectPage({project}: {project?: Project}) {
               ))}
             </div>
           </details>
+        </>
+      )}
+      {!!project.series?.length && (
+        <>
+          <Section>연구 주제</Section>
+          <div className="row wrap">
+            {project.series.map((series) => (
+              <a
+                className="button"
+                key={series.id}
+                href={link('experiments', '', {project: project.id, series: series.id})}
+              >
+                {series.title} · {series.id}
+              </a>
+            ))}
+          </div>
         </>
       )}
       <Section href={link('experiments', '', {project: project.id})} label="필터 보기">
@@ -562,6 +580,10 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
               ['실행 ID', run?.run_id || '기록 없음'],
               ['코드', data.code_version || '—'],
               ['커밋', data.git_commit],
+              [
+                '입력 데이터',
+                [...new Set([...e.datasets, ...(run?.datasets || [])])].join(', '),
+              ],
               ['환경', data.environment],
               ['생성', date(data.created_at, true)],
               ['수정', date(data.updated_at, true)],
@@ -579,6 +601,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
       )}
       {tab === 'related' && (
         <>
+          <Publications experiment={e.key} />
           <Section>관련 연구</Section>
           <GraphLink id={related} />
           <Relations id={related} limit={30} />
@@ -592,7 +615,10 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           <Section>출처</Section>
           <Facts
             rows={[
-              ['데이터셋', e.datasets.join(', ') || '—'],
+              [
+                '데이터셋',
+                [...new Set([...e.datasets, ...(run?.datasets || [])])].join(', ') || '—',
+              ],
               ['선행 실험', e.parent_experiments.join(', ') || '—'],
               ['위치', e.path],
             ]}
@@ -628,6 +654,8 @@ export function Outputs() {
   const project = route.query.get('project') || '',
     kind = route.query.get('kind') || '';
   const types = new Set([
+    'technical_report',
+    'conference',
     'manuscript',
     'figure',
     'table',
@@ -657,11 +685,13 @@ export function Outputs() {
       includesAll(query, n.label),
   );
   const limit = 40;
+  const remote = useFilePage(catalog, query, project, kind, page, limit);
+  const total = catalog.compact ? remote?.total || 0 : list.length;
   function filter(values: Record<string, string>) {
     setPage(0);
     location.hash = change(route, values);
   }
-  const current = Math.min(page, Math.max(0, Math.ceil(list.length / limit) - 1));
+  const current = Math.min(page, Math.max(0, Math.ceil(total / limit) - 1));
   return (
     <>
       <Head>연구 성과</Head>
@@ -693,30 +723,45 @@ export function Outputs() {
           select={(kind) => filter({kind})}
         />
       </div>
-      {nodes.length > 0 && (
+      <Publications project={project} kind={kind} query={query} />
+      {!route.query.has('grant') && (
         <>
-          <Section>연구 관계</Section>
-          {nodes.map((n) => (
-            <a
-              className="button"
-              key={n.id}
-              href={link('graph', '', {node: n.id, local: '1'})}
-            >
-              <Glyph kind={n.kind} />
-              {n.label}
-            </a>
-          ))}
-        </>
-      )}
-      <Section>
-        결과 파일 <small>{list.length}</small>
-      </Section>
-      {!list.length ? (
-        <Empty>조건에 맞는 결과 파일이 없습니다.</Empty>
-      ) : (
-        <>
-          <FileList list={list.slice(current * limit, (current + 1) * limit)} />
-          <Pagination total={list.length} limit={limit} page={current} setPage={setPage} />
+          {nodes.length > 0 && (
+            <>
+              <Section>연구 관계</Section>
+              {nodes.map((n) => (
+                <a
+                  className="button"
+                  key={n.id}
+                  href={link('graph', '', {node: n.id, local: '1'})}
+                >
+                  <Glyph kind={n.kind} />
+                  {n.label}
+                </a>
+              ))}
+            </>
+          )}
+          <Section>
+            결과 파일 <small>{total}</small>
+          </Section>
+          {catalog.compact && !remote ? (
+            <Empty>결과 파일 검색 중…</Empty>
+          ) : remote?.error ? (
+            <Empty>목록을 다시 불러오세요.</Empty>
+          ) : !total ? (
+            <Empty>조건에 맞는 결과 파일이 없습니다.</Empty>
+          ) : (
+            <>
+              <FileList
+                list={
+                  catalog.compact
+                    ? remote?.refs || []
+                    : list.slice(current * limit, (current + 1) * limit)
+                }
+              />
+              <Pagination total={total} limit={limit} page={current} setPage={setPage} />
+            </>
+          )}
         </>
       )}
     </>

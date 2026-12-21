@@ -25,6 +25,17 @@ function Branch({node, open, root = false}: {node: Tree; open: boolean; root?: b
           <ArrowUpRight />
         </a>
       )}
+      {node.entry?.dataset_id && (
+        <a
+          href={link('graph', '', {
+            node: 'dataset:' + project + '/' + node.entry.dataset_id,
+            local: '1',
+          })}
+        >
+          {node.entry.dataset_id} ·{' '}
+          {node.entry.availability === 'offline' ? '오프라인' : '실물 미확인'}
+        </a>
+      )}
       {node.entry?.size != null && <code>{bytes(node.entry.size)}</code>}
     </span>
   );
@@ -43,6 +54,7 @@ function Branch({node, open, root = false}: {node: Tree; open: boolean; root?: b
 export function StoragePage() {
   const {catalog, route} = usePortal();
   const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(300);
   const project = route.query.get('project') || '';
   const device =
     catalog.storage.find((d) => d.id === route.query.get('device')) || catalog.storage[0];
@@ -52,7 +64,7 @@ export function StoragePage() {
       (!project || item.project_id === project) &&
       includesAll(search, item.path, item.project_id),
   );
-  const roots = tree(rows);
+  const roots = tree(rows.slice(0, limit));
   return (
     <>
       <Head
@@ -91,7 +103,14 @@ export function StoragePage() {
         rows={[
           ['전체 용량', bytes(device.total)],
           ['여유 공간', bytes(device.available)],
-          ['정보 기준', device.indexed_at ? date(device.indexed_at, true) : '미확인'],
+          [
+            '연결 확인',
+            device.checked_at ? date(device.checked_at, true) : '실시간 조회 안 함',
+          ],
+          [
+            device.evidence === 'historical' ? '과거 조사 기준' : '정보 기준',
+            device.indexed_at ? date(device.indexed_at, true) : '미확인',
+          ],
         ]}
       />
       <Section>디렉터리</Section>
@@ -125,6 +144,11 @@ export function StoragePage() {
             ? '조건에 맞는 등록 경로가 없습니다.'
             : '등록된 경로가 없습니다.'}
         </Empty>
+      )}
+      {rows.length > limit && (
+        <button onClick={() => setLimit(limit + 300)}>
+          경로 더 보기 · {limit} / {rows.length}
+        </button>
       )}
       <Section>누락 및 미확인 의존성</Section>
       {device.missing.length ? (

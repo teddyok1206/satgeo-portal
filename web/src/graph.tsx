@@ -62,8 +62,19 @@ export function Graph() {
         (!focus || focus === n.id || neighbors.get(focus)?.has(n.id)) &&
         (!filter || n.kind === filter || focus === n.id),
     );
+    const key = focus || id;
+    if (list.length > 600) {
+      const shown = key
+        ? [
+            ...list.filter((n) => n.id === key || neighbors.get(key)?.has(n.id)),
+            ...list.filter((n) => n.id !== key && !neighbors.get(key)?.has(n.id)),
+          ]
+        : list;
+      if (key) shown.sort((a, b) => Number(b.id === key) - Number(a.id === key));
+      return layout(shown.slice(0, 600), edges, focus);
+    }
     return layout(list, edges, focus);
-  }, [nodes, edges, neighbors, filter, focus]);
+  }, [nodes, edges, neighbors, filter, focus, id]);
   const labels = new Set<string>();
   const areas: number[][] = [];
   const emphasized = (n: GraphNode) =>
@@ -185,6 +196,11 @@ export function Graph() {
           로컬 그래프
         </button>
       </div>
+      {!local && nodes.length > 600 && (
+        <small>
+          한 번에 최대 600개 표시 · 전체 검색 후 노드를 선택하면 주변 관계를 표시합니다.
+        </small>
+      )}
       {search && (
         <div className="matches">
           {matches.length ? (

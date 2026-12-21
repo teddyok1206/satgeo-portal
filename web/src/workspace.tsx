@@ -1,0 +1,304 @@
+import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {Star, X} from 'lucide-react';
+import {
+  link,
+  route,
+  type Catalog,
+  type Choice,
+  type Experiment,
+  type Route,
+} from './model.ts';
+import {Empty} from './ui.tsx';
+
+type IndexState = {
+  enabled: boolean;
+  state: string;
+  indexed_at: string;
+  error?: string;
+};
+type Changes = {
+  indexed?: IndexState;
+  pending: boolean;
+  disconnected: boolean;
+  apply: () => void;
+  refresh: () => void;
+};
+
+/** Keep the last valid snapshot visible if the local server stops. */
+export function WorkspaceSource({
+  children,
+}: {
+  children: (catalog: Catalog, change: Changes) => ReactNode;
+}) {
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [indexed, setIndexed] = useState<IndexState>();
+  const [offline, setOffline] = useState(false);
+  const [pending, setPending] = useState(false);
+  const reload = useRef(() => {});
+  useEffect(() => {
+    let live = true,
+      reading = false;
+    let pollTimer: number;
+    const controller = new AbortController();
+    let stamp = '';
+    async function load() {
+      if (reading) return;
+      reading = true;
+      try {
+        const response = await fetch('/api/catalog', {
+          cache: 'no-store',
+          headers: {'X-Portal-Mode': 'summary'},
+          signal: controller.signal,
+        });
+        if (!response.ok) throw Error();
+        const data: Catalog = await response.json();
+        data.workspace = response.headers.get('X-Portal-Workspace') || 'isolated';
+        if (!live) return;
+        if (data.compact) {
+          // Keep compact payloads compatible with the same explorer and selector components.
+          for (const e of data.experiments) {
+            for (const r of [e, ...e.runs])
+              Object.assign(r, {
+                artifacts: [],
+                parameters: {},
+                configuration: {},
+                metrics: {},
+              });
+            e.parent_experiments = [];
+          }
+        }
+        stamp = data.indexed_at;
+        setCatalog(data);
+        setPending(false);
+        setOffline(false);
+      } catch {
+        if (live) setOffline(true);
+      } finally {
+        reading = false;
+      }
+    }
+    async function poll() {
+      if (!live) return;
+      try {
+        if (!document.hidden && !reading) {
+          const r = await fetch('/api/index', {signal: controller.signal});
+          if (!r.ok) throw Error();
+          const info: IndexState = await r.json();
+          if (!live) return;
+          setIndexed((prev) =>
+            prev?.indexed_at === info.indexed_at &&
+            prev?.state === info.state &&
+            prev?.error === info.error
+              ? prev
+              : info,
+          );
+          setOffline(false);
+          if (stamp !== info.indexed_at) {
+            const v = route(location.hash);
+            const working =
+              v.page === 'compare' ||
+              (v.page === 'experiments' &&
+                v.id &&
+                (v.query.has('tab') || !!document.querySelector('dialog[open]')));
+            if (working && stamp) setPending(true);
+            else await load();
+          }
+        }
+      } catch {
+        if (live) setOffline(true);
+      } finally {
+        if (live) pollTimer = window.setTimeout(poll, 3000);
+      }
+    }
+    reload.current = () => void load();
+    void load().then(poll);
+    return () => {
+      live = false;
+      window.clearTimeout(pollTimer);
+      controller.abort();
+    };
+  }, []);
+  async function refresh() {
+    try {
+      const r = await fetch('/api/index/refresh', {
+        method: 'POST',
+        headers: {'X-Portal-Refresh': '1'},
+      });
+      if (!r.ok) throw Error();
+      setIndexed((prev) => (prev ? {...prev, state: 'pending'} : prev));
+    } catch {
+      setOffline(true);
+    }
+  }
+  if (!catalog)
+    return offline ? (
+      <div className="empty">
+        색인을 열지 못했습니다. 포털 실행 상태를 확인하세요.{' '}
+        <button onClick={() => reload.current()}>다시 시도</button>
+      </div>
+    ) : (
+      <Empty>연구 색인을 여는 중…</Empty>
+    );
+  return children(catalog, {
+    indexed,
+    pending,
+    disconnected: offline,
+    apply: () => reload.current(),
+    refresh,
+  });
+}
+
+export function IndexNotice({change}: {change: Changes}) {
+  const {indexed, pending, disconnected, apply} = change;
+  if (disconnected)
+    return (
+      <button className="notice" onClick={apply}>
+        연결 실패 · 재시도
+      </button>
+    );
+  if (pending)
+    return (
+      <button className="notice" data-refresh-ready="" onClick={apply}>
+        새 결과 반영
+      </button>
+    );
+  if (indexed?.error)
+    return (
+      <span className="notice" title={indexed.error}>
+        색인 오류
+      </span>
+    );
+  if (indexed && ['pending', 'indexing'].includes(indexed.state))
+    return <span className="notice">색인 중…</span>;
+  return null;
+}
+export type {Changes};
+
+export function useSection(catalog: Catalog, view: Route, checked: Choice[]) {
+  const [active, setActive] = useState<{url: string; source: Catalog; data?: Catalog}>();
+  const params = new URLSearchParams({page: view.page});
+  if (view.page === 'experiments' && view.id) params.append('keys', view.id);
+  if (view.page === 'compare') {
+    for (const [i, k] of ['a', 'b'].entries()) {
+      const id = view.query.get(k) || checked[i]?.key;
+      if (id) params.append('keys', id);
+    }
+  }
+  const url = '/api/section?' + params;
+  useEffect(() => {
+    if (!catalog.compact) return;
+    const abort = new AbortController();
+    fetch(url, {signal: abort.signal})
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json();
+      })
+      .then((data) => {
+        if (abort.signal.aborted) return;
+        if (data.indexed_at !== catalog.indexed_at) throw Error();
+        const entries = new Map<string, Experiment>(
+          (data.experiments || []).map((e: Experiment) => [e.key, e]),
+        );
+        const experiments = catalog.experiments.map((e) => entries.get(e.key) || e);
+        setActive({source: catalog, url, data: {...catalog, ...data, experiments}});
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setActive({source: catalog, url});
+      });
+    return () => abort.abort();
+  }, [url, catalog]);
+  if (!catalog.compact) return {catalog};
+  if (active?.source !== catalog || active?.url !== url) return {catalog, loading: true};
+  return active.data ? {catalog: active.data} : {catalog, error: true};
+}
+
+function stored(key: string): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(data))
+      return data
+        .filter((x) => typeof x === 'string' && /^#\/(experiments|projects)\//.test(x))
+        .slice(0, 40);
+  } catch {
+    /* Private windows may not allow local storage. */
+  }
+  return [];
+}
+
+export function useLinks(scope: string, name: string) {
+  const key = 'satgeo.' + scope + '.' + name;
+  const [items, set] = useState(() => stored(key));
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(items));
+    } catch {
+      /* In-memory navigation is still available. */
+    }
+  }, [key, items]);
+  return [items, set] as const;
+}
+
+export function TabsBar({
+  scope,
+  hash,
+  current,
+  toggle,
+  starred,
+  catalog,
+}: {
+  scope: string;
+  hash: string;
+  current?: Experiment;
+  toggle: () => void;
+  starred: boolean;
+  catalog: Catalog;
+}) {
+  const [tabs, setTabs] = useLinks(scope, 'open');
+  useEffect(() => {
+    if (!current) return;
+    setTabs((old) => {
+      const match = old.findIndex((h) => route(h).id === current.key);
+      if (match !== -1) return old.map((h, i) => (i === match ? hash : h));
+      return [...old.slice(-9), hash];
+    });
+  }, [current, hash, setTabs]);
+  const keys = new Set(catalog.experiments.map((e) => e.key));
+  const valid = tabs.filter((h) => keys.has(route(h).id));
+  if (!valid.length || !current) return null;
+  return (
+    <nav className="open-tabs row" aria-label="열린 실험">
+      {valid.map((h, i) => {
+        const item = route(h),
+          active = item.id === current.key;
+        return (
+          <div className="row" key={h} data-selected={active}>
+            <a href={h} aria-current={active ? 'page' : undefined}>
+              {item.id.split('/').at(-1)}
+              {item.query.get('run') && ' · ' + item.query.get('run')}
+            </a>
+            <button
+              className="quiet"
+              aria-label={item.id + ' 닫기'}
+              onClick={() => {
+                setTabs((old) => old.filter((t) => t !== h));
+                if (active)
+                  location.hash = valid[i + 1] || valid[i - 1] || link('experiments');
+              }}
+            >
+              <X />
+            </button>
+          </div>
+        );
+      })}
+      <button
+        className="quiet"
+        title="즐겨찾기"
+        aria-label="즐겨찾기"
+        aria-pressed={starred}
+        onClick={toggle}
+      >
+        <Star fill={starred ? 'currentColor' : 'none'} />
+      </button>
+    </nav>
+  );
+}

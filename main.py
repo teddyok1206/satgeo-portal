@@ -16,11 +16,15 @@ sys.path.insert(0, str(BASE))
 
 def main() -> int:
     """Dispatch offline producer, indexing, verification and local server commands."""
-    from app import contract, index, safe, settings
+    from app import contract, control, extensions, index, lineage, personal, safe, settings
 
     parser = argparse.ArgumentParser(prog="./portal")
     commands = parser.add_subparsers(dest="operation", required=True)
     contract.add_commands(commands)
+    control.add_commands(commands)
+    personal.add_commands(commands)
+    extensions.add_commands(commands)
+    commands.add_parser("validate-publications").add_argument("project", type=Path)
     configure = commands.add_parser("configure")
     mode = configure.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root")
@@ -48,6 +52,14 @@ def main() -> int:
     if hasattr(args, "func"):
         return args.func(args)
     action = args.operation
+    if action == "validate-publications":
+        try:
+            count = len(lineage.read(args.project.absolute()))
+            print(f"OK · 성과 문서 {count}건 · 출처 해석은 doctor에서 확인하세요.")
+            return 0
+        except (OSError, ValueError, TypeError):
+            print("publications.yaml 경로 또는 형식 오류", file=sys.stderr)
+            return 2
     if action == "audit":
         return subprocess.call(
             [

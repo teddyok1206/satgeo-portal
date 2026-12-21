@@ -87,7 +87,6 @@ def _start() -> int:
             file=sys.stderr,
         )
         return 1
-    index.rebuild()
     with safe.private_output(STATE.parent / "server.log") as log:
         child = subprocess.Popen(
             command(secrets.token_hex(16)),
@@ -98,7 +97,7 @@ def _start() -> int:
             start_new_session=True,
         )
     opener = build_opener(ProxyHandler({}))
-    for _ in range(150):
+    for _ in range(900):
         if child.poll() is not None:
             break
         if (proc := process()) and proc.pid == child.pid:

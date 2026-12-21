@@ -1,6 +1,9 @@
-import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
+  Star,
+  Maximize2,
+  Minimize2,
   Router,
   Waypoints,
   Activity,
@@ -67,6 +70,15 @@ import {StoragePage} from './storage.tsx';
 import {MonitorProvider, useMonitor} from './monitor.tsx';
 import {applicationPath} from './services.ts';
 import {Applications, Services, Settings, StatusLinks} from './applications.tsx';
+import {
+  IndexNotice,
+  TabsBar,
+  useLinks,
+  useSection,
+  WorkspaceSource,
+  type Changes,
+} from './workspace.tsx';
+import {useFilePage} from './file-page.ts';
 import './styles.css';
 
 const pages: [string, string, LucideIcon][] = [
@@ -104,7 +116,8 @@ function Explorer({
   exp,
   openSearch,
   recent,
-}: {openSearch: () => void; recent: string[]} & Active) {
+  favorites,
+}: {favorites: string[]; openSearch: () => void; recent: string[]} & Active) {
   const {catalog, route: view, checked} = usePortal();
   const [expanded, setExpanded] = useState('');
   return (
@@ -128,6 +141,19 @@ function Explorer({
           </a>
         ))}
       </nav>
+      {favorites.length > 0 && (
+        <>
+          <h3 className="eyebrow">즐겨찾기</h3>
+          <nav className="recent" aria-label="즐겨찾기">
+            {favorites.map((h) => (
+              <a href={h} key={h} className="row">
+                <Star />
+                <span className="clip">{route(h).id}</span>
+              </a>
+            ))}
+          </nav>
+        </>
+      )}
       <h3 className="eyebrow">Explorer</h3>
       <nav aria-label="연구 탐색기" className="explorer">
         {catalog.projects.map((p) => {
@@ -152,7 +178,7 @@ function Explorer({
               </div>
               {open && (
                 <div className="children">
-                  {experiments.map((e) => (
+                  {experiments.slice(0, 80).map((e) => (
                     <a
                       aria-current={exp === e ? 'page' : undefined}
                       key={e.key}
@@ -163,6 +189,11 @@ function Explorer({
                       <code>{e.experiment_id}</code>
                     </a>
                   ))}
+                  {experiments.length > 80 && (
+                    <a href={link('experiments', '', {project: p.id})}>
+                      전체 {experiments.length}개 보기
+                    </a>
+                  )}
                 </div>
               )}
             </div>
@@ -214,7 +245,18 @@ function Details({project, exp}: {project?: Project; exp?: Experiment}) {
               ['코드 버전', data.code_version],
               ['커밋', data.git_commit],
               ['환경', data.environment],
-              ['데이터', exp.datasets.join(', ')],
+              [
+                '데이터',
+                [...new Set([...exp.datasets, ...(run?.datasets || [])])].join(', '),
+              ],
+              [
+                '작업 트리',
+                data.working_tree_dirty === undefined
+                  ? undefined
+                  : data.working_tree_dirty
+                    ? '변경 있음'
+                    : '변경 없음',
+              ],
               ['생성', data.created_at && date(data.created_at, true)],
               ['수정', data.updated_at && date(data.updated_at, true)],
             ]}
@@ -259,7 +301,7 @@ function Details({project, exp}: {project?: Project; exp?: Experiment}) {
           rows={[
             ['색인 시각', date(catalog.indexed_at, true)],
             ['자료', '로컬 원장'],
-            ['접근', '읽기 전용'],
+            ['연구 자료', '읽기 전용'],
           ]}
         />
       )}
@@ -342,6 +384,7 @@ function SearchBox({close}: {close: () => void}) {
   const {data} = useMonitor();
   const [text, setText] = useState('');
   const [index, setIndex] = useState(0);
+  const remote = useFilePage(catalog, text, '', '', 0, 40, true);
   const all = useMemo<Hit[]>(
     () => [
       ...catalog.experiments.map((e) => ({
@@ -377,12 +420,14 @@ function SearchBox({close}: {close: () => void}) {
           url: link('experiments', e.key, {run: run.run_id}),
         })),
       ),
-      ...catalog.experiments.flatMap(files).map((r) => ({
-        title: r.file.title,
-        info: r.exp.experiment_id + ' / ' + r.file.path,
-        kind: r.file.kind,
-        url: fileLink(r),
-      })),
+      ...(catalog.compact ? remote?.refs || [] : catalog.experiments.flatMap(files)).map(
+        (r) => ({
+          title: r.file.title,
+          info: r.exp.experiment_id + ' / ' + r.file.path,
+          kind: r.file.kind,
+          url: fileLink(r),
+        }),
+      ),
       ...catalog.graph.nodes
         .filter((n) => !['project', 'experiment', 'run'].includes(n.kind) && !n.artifact_id)
         .map((n) => ({
@@ -392,7 +437,7 @@ function SearchBox({close}: {close: () => void}) {
           url: target(n, catalog),
         })),
     ],
-    [catalog, data],
+    [catalog, data, remote],
   );
   const q = text.trim().toLowerCase();
   const hits = all.filter((h) => includesAll(q, h.title, h.info, h.kind));
@@ -538,10 +583,13 @@ function Tool({
     </button>
   );
 }
-function Shell({catalog}: {catalog: Catalog}) {
+function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
   const [hash, setHash] = useState(location.hash);
   const [search, setSearch] = useState(false);
-  const [recent, setRecent] = useState<string[]>([]);
+  const scope = source.workspace || 'session';
+  const [recent, setRecent] = useLinks(scope, 'recent');
+  const [favorites, setFavorites] = useLinks(scope, 'favorites');
+  const [focus, setFocus] = useState(false);
   const [checked, setChecked] = useState<Choice[]>([]);
   const [left, setLeft] = useState(innerWidth > 800);
   const [right, setRight] = useState(innerWidth > 1130);
@@ -549,7 +597,15 @@ function Shell({catalog}: {catalog: Catalog}) {
   const [rightSize, setRightSize] = useState(278);
   const ref = useRef<HTMLElement>(null);
   const view = hash ? route(hash) : overview;
+  const {catalog, loading, error} = useSection(source, view, checked);
   const {exp, project} = current(view, catalog);
+  const starred = favorites.some((h) => route(h).id === exp?.key);
+  function favorite() {
+    if (!exp) return;
+    setFavorites((old) =>
+      starred ? old.filter((h) => route(h).id !== exp.key) : [hash, ...old].slice(0, 40),
+    );
+  }
   const heading = exp?.experiment_id || project?.title || label(view.page);
   useEffect(() => {
     function resize() {
@@ -561,7 +617,18 @@ function Shell({catalog}: {catalog: Catalog}) {
         e.preventDefault();
         setSearch(true);
       }
-      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) resize();
+      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) {
+        setFocus(false);
+        resize();
+      }
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key === 'Enter' &&
+        !document.querySelector('dialog:modal')
+      ) {
+        e.preventDefault();
+        setFocus((v) => !v);
+      }
     }
     function move() {
       setHash(location.hash);
@@ -612,9 +679,9 @@ function Shell({catalog}: {catalog: Catalog}) {
   }
   return (
     <Context.Provider value={{catalog, route: view, checked, setChecked}}>
-      <div className="shell">
+      <div className="shell" data-focused={focus}>
         <div className="body">
-          {left && (
+          {left && !focus && (
             <>
               <div className="shade nav-shade" onClick={toggleLeft} />
               <aside
@@ -629,6 +696,7 @@ function Shell({catalog}: {catalog: Catalog}) {
                   exp={exp}
                   openSearch={() => setSearch(true)}
                   recent={recent}
+                  favorites={favorites}
                 />
                 <Resize side="left" set={setLeftSize} />
               </aside>
@@ -655,20 +723,38 @@ function Shell({catalog}: {catalog: Catalog}) {
                 )}
               </nav>
               <Tool icon={Search} title="통합 검색 열기" action={() => setSearch(true)} />
+              <Tool icon={RefreshCw} title="색인 다시 읽기" action={change.refresh} />
               <Tool
-                icon={RefreshCw}
-                title="색인 다시 읽기"
-                action={() => location.reload()}
+                icon={focus ? Minimize2 : Maximize2}
+                title="집중 모드 · ⌘ Enter"
+                action={() => setFocus(!focus)}
               />
               <Tool icon={PanelRight} title="속성 열기/닫기" action={toggleRight} />
             </header>
+            <TabsBar
+              scope={scope}
+              hash={hash}
+              current={exp}
+              toggle={favorite}
+              starred={starred}
+              catalog={catalog}
+            />
             <main ref={ref}>
               <div className="workspace" key={view.page + '/' + view.id}>
-                <Workspace exp={exp} project={project} />
+                {loading ? (
+                  <Empty>상세 정보를 여는 중…</Empty>
+                ) : error ? (
+                  <Empty>
+                    색인이 변경되었거나 서버에 연결할 수 없습니다.{' '}
+                    <button onClick={change.apply}>새로 읽기</button>
+                  </Empty>
+                ) : (
+                  <Workspace exp={exp} project={project} />
+                )}
               </div>
             </main>
           </div>
-          {right && (
+          {right && !focus && (
             <>
               <div className="shade props-shade" onClick={toggleRight} />
               <aside className="right-pane" style={{width: rightSize}}>
@@ -680,12 +766,13 @@ function Shell({catalog}: {catalog: Catalog}) {
         </div>
         <footer className="statusbar row">
           <ShieldCheck />
-          읽기 전용
+          <IndexNotice change={change} />
+          {change.indexed?.enabled === false ? '수동 색인' : '연구 자료 읽기 전용'}
           <span className="clip">{exp?.path || project?.path || 'SATGEO / ' + heading}</span>
           <StatusLinks storage={catalog.storage} />
           <Database />
           색인 {date(catalog.indexed_at, true)}
-          <small>v0.1</small>
+          <small>v0.2 RC1</small>
         </footer>
         {search && <SearchBox close={() => setSearch(false)} />}
       </div>
@@ -693,29 +780,14 @@ function Shell({catalog}: {catalog: Catalog}) {
   );
 }
 function App() {
-  const [content, setContent] = useState<ReactNode>(<Empty>연구 색인을 여는 중…</Empty>);
-  useEffect(() => {
-    fetch('/api/catalog', {cache: 'no-store'})
-      .then((response) => {
-        if (!response.ok) throw Error();
-        return response.json();
-      })
-      .then((catalog: Catalog) =>
-        setContent(
-          <MonitorProvider>
-            <Shell catalog={catalog} />
-          </MonitorProvider>,
-        ),
-      )
-      .catch(() =>
-        setContent(
-          <div className="empty">
-            색인을 열지 못했습니다. 포털 실행 상태를 확인하세요.{' '}
-            <button onClick={() => location.reload()}>다시 시도</button>
-          </div>,
-        ),
-      );
-  }, []);
-  return content;
+  return (
+    <WorkspaceSource>
+      {(catalog, change) => (
+        <MonitorProvider key={catalog.workspace}>
+          <Shell catalog={catalog} change={change} />
+        </MonitorProvider>
+      )}
+    </WorkspaceSource>
+  );
 }
 createRoot(document.getElementById('root')!).render(<App />);

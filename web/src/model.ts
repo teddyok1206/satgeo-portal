@@ -4,6 +4,7 @@ export type Project = {
   path: string;
   description: string;
   viewer?: string;
+  series?: {id: string; title: string}[];
 };
 export type Metric = {
   value: number;
@@ -21,6 +22,9 @@ export type Artifact = {
   modified: string;
 };
 export type Result = {
+  working_tree_dirty?: boolean;
+  datasets?: string[];
+  artifact_count?: number;
   view?: import('./module-api.ts').ResolvedView;
   status: string;
   parameters: Record<string, unknown>;
@@ -54,6 +58,7 @@ export type Experiment = Result & {
   parent_experiments: string[];
 };
 export type GraphNode = {
+  run_id?: string;
   viewer?: string;
   id: string;
   label: string;
@@ -65,6 +70,8 @@ export type GraphNode = {
 };
 export type Edge = {source: string; target: string; type: string};
 export type Storage = {
+  checked_at?: string;
+  evidence?: string;
   external?: boolean;
   id: string;
   title: string;
@@ -73,10 +80,19 @@ export type Storage = {
   indexed_at?: string;
   total?: number;
   available?: number;
-  entries: {path: string; size?: number; project_id?: string}[];
+  entries: {
+    path: string;
+    dataset_id?: string;
+    availability?: string;
+    size?: number;
+    project_id?: string;
+  }[];
   missing: string[];
 };
 export type Catalog = {
+  publications?: import('./publications.tsx').Publication[];
+  compact?: boolean;
+  workspace?: string;
   indexed_at: string;
   projects: Project[];
   experiments: Experiment[];
@@ -117,6 +133,9 @@ export function change(current: Route, changes: Params) {
 }
 
 export const statuses: Record<string, string> = {
+  paused: '일시 정지',
+  cancelled: '취소',
+  archived: '보관',
   planned: '계획',
   running: '실행 중',
   partial: '부분 완료',
@@ -139,6 +158,8 @@ export const kinds: Record<string, string> = {
   table: '표',
   report: '보고서',
   output: '출력',
+  conference: '학회',
+  technical_report: '기술 보고서',
   manuscript: '논문',
   presentation: '발표',
   submission: '제출본',
@@ -258,11 +279,26 @@ export function neighbors(node: string, catalog: Catalog) {
   return catalog.graph.edges.filter((e) => e.target === node || e.source === node);
 }
 export function target(node: GraphNode, catalog: Catalog) {
+  if (catalog.publications?.some((p) => p.node_id === node.id))
+    return link('outputs', '', {publication: node.id});
+  if (node.kind === 'series')
+    return link('experiments', '', {
+      project: node.project_id,
+      series: node.id.split('/').at(-1),
+    });
+  if (node.kind === 'configuration' && node.experiment_key)
+    return link('experiments', node.experiment_key, {run: node.run_id, tab: 'config'});
   if (node.experiment_key) {
     const exp = catalog.experiments.find((e) => e.key === node.experiment_key);
     if (exp) {
       const ref = files(exp).find((r) => r.file.id === node.artifact_id);
       if (ref) return fileLink(ref);
+      if (node.artifact_id)
+        return link('experiments', exp.key, {
+          tab: 'results',
+          artifact: node.artifact_id,
+          run: node.run_id,
+        });
       return link('experiments', exp.key, {
         run:
           node.kind === 'run'

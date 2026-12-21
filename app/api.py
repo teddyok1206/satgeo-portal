@@ -1,18 +1,22 @@
-"""GET-only loopback service with no general-purpose filesystem endpoints."""
+"""Loopback research reader and opt-in service controls with no general-purpose filesystem endpoints."""
 
 import csv
+import hashlib
 import json
+import os
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from xml.etree.ElementTree import ParseError
 
 import yaml
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
-from app import artifacts, index, registry
+from app import artifacts, browse, index, registry, safe
 from app.monitor import Monitor
 
 HOST = "127.0.0.1"
@@ -31,35 +35,66 @@ class Catalog:
         self.lock = threading.Lock()
         self.items: dict[str, Any] = {}
         self.raw = b""
+        self.data: dict[str, Any] = {}
+        self.summary = b""
 
     def refresh(self) -> None:
-        """Reload once after atomic cache replacement or rebuild if deleted."""
+        """Use one opened revision for both cache identity and the decoded snapshot."""
         with self.lock:
-            if not self.cache.exists():
-                index.rebuild(self.root, self.cache)
-            info = self.cache.stat()
-            version = (info.st_ino, info.st_mtime_ns)
-            if self.version == version:
-                return
-            raw = self.cache.read_bytes()
-            try:
-                data = json.loads(raw)
-                items = {
-                    a["id"]: a
-                    for exp in data["experiments"]
-                    for result in [exp, *exp["runs"]]
-                    for a in result["artifacts"]
-                }
-            except (ValueError, KeyError, TypeError, RecursionError):
-                data = index.rebuild(self.root, self.cache)
-                raw = json.dumps(data, ensure_ascii=False).encode()
-                items = {
-                    a["id"]: a
-                    for exp in data["experiments"]
-                    for result in [exp, *exp["runs"]]
-                    for a in result["artifacts"]
-                }
-            self.raw, self.items, self.version = raw, items, version
+            for attempt in range(2):
+                try:
+                    with safe.opened(self.cache.parent, self.cache.name) as (fd, info):
+                        version = (info.st_ino, info.st_mtime_ns)
+                        if self.version == version:
+                            return
+                        with os.fdopen(fd, "rb", closefd=False) as stream:
+                            raw = stream.read()
+                    data = json.loads(raw)
+                    if (
+                        not isinstance(data["indexed_at"], str)
+                        or not all(
+                            isinstance(data[k], list)
+                            for k in (
+                                "projects",
+                                "experiments",
+                                "issues",
+                                "storage",
+                                "publications",
+                            )
+                        )
+                        or not all(isinstance(data["graph"][k], list) for k in ("nodes", "edges"))
+                    ):
+                        raise ValueError("Incomplete snapshot")
+                    items = {
+                        a["id"]: a
+                        for exp in data["experiments"]
+                        for result in [exp, *exp["runs"]]
+                        for a in result["artifacts"]
+                    }
+                    summary = (
+                        browse.compact(data)
+                        if len(raw) > browse.SUMMARY_LIMIT or len(data["experiments"]) > 500
+                        else raw
+                    )
+                    break
+                except (
+                    FileNotFoundError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    AttributeError,
+                    RecursionError,
+                ):
+                    if attempt:
+                        raise
+                    index.rebuild(self.root, self.cache)
+            self.raw, self.items, self.version, self.data, self.summary = (
+                raw,
+                items,
+                version,
+                data,
+                summary,
+            )
 
 
 def create_app(
@@ -68,10 +103,22 @@ def create_app(
     registry_dir: Path | None = registry.DIRECTORY,
 ) -> FastAPI:
     """Build a loopback-only viewer. Both filesystem paths are operator-controlled."""
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    from app import control, discovery
+
     catalog = Catalog(
         root, cache or (index.CACHE if root == index.ROOT else index.cache_path(root, "isolated"))
     )
+    watcher = discovery.Watcher(root, catalog.cache)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        watcher.start()
+        try:
+            yield
+        finally:
+            watcher.stop()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     try:
         roster = registry.load(registry_dir)
     except ValueError:
@@ -85,6 +132,7 @@ def create_app(
         or "'none'"
     )
     monitor = Monitor(root, roster["services"])
+    control.mount(app, root, roster, monitor, registry_dir)
     service_ids = {s["id"] for s in roster["services"]}
 
     @app.middleware("http")
@@ -162,9 +210,66 @@ def create_app(
             raise HTTPException(404) from None
 
     @app.get("/api/catalog")
-    def research() -> Response:
+    def research(request: Request) -> Response:
         catalog.refresh()
-        return Response(catalog.raw, media_type="application/json")
+        raw = catalog.summary if request.headers.get("x-portal-mode") == "summary" else catalog.raw
+        return Response(
+            raw,
+            media_type="application/json",
+            headers={
+                "X-Portal-Workspace": hashlib.sha256(str(catalog.cache).encode()).hexdigest()[:16]
+            },
+        )
+
+    @app.get("/api/index")
+    def index_status() -> dict[str, Any]:
+        catalog.refresh()
+        return dict(watcher.status(), indexed_at=catalog.data["indexed_at"])
+
+    @app.post("/api/index/refresh", status_code=202)
+    def schedule(request: Request) -> dict[str, bool]:
+        if request.headers.get("origin") != URL or request.headers.get("x-portal-refresh") != "1":
+            raise HTTPException(403)
+        watcher.request()
+        return {"scheduled": True}
+
+    @app.get("/api/section")
+    def read_section(
+        page: str = Query(max_length=32), keys: Annotated[list[str] | None, Query()] = None
+    ) -> JSONResponse:
+        catalog.refresh()
+        return JSONResponse(browse.section(catalog.data, page, keys or []))
+
+    @app.get("/api/experiments")
+    def experiments(
+        q: str = Query("", max_length=256),
+        project: str = "",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+        files: bool = False,
+        kind: str = "",
+    ) -> JSONResponse:
+        catalog.refresh()
+        return JSONResponse(
+            browse.search(catalog.data, q, project, offset, limit, files=files, kind=kind)
+        )
+
+    @app.get("/api/experiments/{project}/{experiment}")
+    def detail(project: str, experiment: str) -> JSONResponse:
+        catalog.refresh()
+        key = project + "/" + experiment
+        for exp in catalog.data["experiments"]:
+            if exp["key"] == key:
+                return JSONResponse(exp)
+        raise HTTPException(404)
+
+    @app.get("/api/artifacts/{identifier}/dimensions")
+    def dimensions(identifier: str) -> JSONResponse:
+        catalog.refresh()
+        try:
+            return JSONResponse(artifacts.dimensions(root, catalog.items[identifier]))
+        except (ValueError, KeyError, OSError, SyntaxError, Image.DecompressionBombError):
+            raise HTTPException(404) from None
 
     @app.get("/api/artifacts/{identifier}")
     def preview(identifier: str) -> Response:
