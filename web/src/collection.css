@@ -110,3 +110,77 @@
 .analysis-expanded [data-native-panel] {
   flex: 1;
 }
+.analysis-bar .type-filter {
+  flex: 0 1 144px;
+}
+.analysis-bar :is(.type-filter, .filter) {
+  min-width: 120px;
+}
+.analysis-tabs,
+.experiment-tabs {
+  scroll-padding-inline: var(--space-3);
+  overscroll-behavior-inline: contain;
+}
+.analysis-tabs a[aria-current] {
+  color: var(--selected-text);
+}
+.analysis-tabs a:focus-visible,
+.experiment-tabs a:focus-visible {
+  outline-offset: -2px;
+}
+.analysis-tabs a {
+  display: flex;
+  align-items: center;
+}
+.analysis-origin span {
+  color: var(--soft);
+}
+.analysis-picker {
+  width: min(680px, 94vw);
+  max-height: 76dvh;
+  overscroll-behavior: contain;
+}
+.analysis-picker > div {
+  padding: 0 var(--space-4) var(--space-4);
+}
+.analysis-picker header {
+  background: var(--raised);
+  padding: var(--space-3) 0;
+}
+.analysis-picker header button {
+  margin-inline-start: auto;
+}
+.analysis-picker .filter {
+  width: 100%;
+}
+.analysis-picker section h3 {
+  font-size: var(--label-size);
+  color: var(--dim);
+  margin: var(--space-4) var(--space-2) var(--space-1);
+}
+.analysis-picker section a {
+  font-size: var(--control-size);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+}
+.analysis-picker section a:hover {
+  background: var(--hover);
+}
+.analysis-picker section a[aria-current] {
+  background: var(--selected);
+  color: var(--selected-text);
+}
+.analysis-picker code {
+  min-width: 3ch;
+  text-align: end;
+  margin-right: var(--space-1);
+  color: var(--dim);
+}
+.analysis-picker span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.filter-notice {
+  font-size: var(--label-size);
+  color: var(--soft);
+}

@@ -11,28 +11,22 @@ import {
 import {change, includesAll, link, type Catalog, type Route} from './model.ts';
 import {Expandable, usePortal} from './ui.tsx';
 
-interface StudyView {
-  id: string;
-  type: string;
-  label: string;
-  src: string;
-  layer: string;
-  artifact?: string;
-}
-export interface Entry {
-  id: string;
-  key?: string;
-  title: string;
-  description?: string;
-  date?: string;
-  views: StudyView[];
-}
-export interface Collection {
-  id: string;
-  version: string;
-  title: string;
-  entries: Entry[];
-}
+import {ListFilter, Star} from 'lucide-react';
+import {Modal} from './ui.tsx';
+import {useInstrument} from './readout.tsx';
+import {moveFocus} from './keys.tsx';
+import {
+  category,
+  panelSession,
+  entryHistory,
+  tabRevision,
+  type Collection,
+  type Entry,
+  type StudyView,
+} from './analysis-index.ts';
+import {recall, remember} from './preferences.ts';
+export type {Collection, Entry} from './analysis-index.ts';
+
 export function collectionFor(catalog: Catalog, key: string) {
   for (const collection of catalog.collections || []) {
     const entry = collection.entries.find((item) => item.key === key);
@@ -54,6 +48,8 @@ interface Renderer {
     target: ShadowRoot,
     options: {
       signal: AbortSignal;
+      session: ReturnType<typeof panelSession>;
+      report?: (rows: [string, string][]) => void;
       view: StudyView;
       base: string;
       experiment: string;
@@ -75,7 +71,33 @@ function Mounted({
   standalone = false,
 }: Selection & {standalone?: boolean}) {
   const ref = useRef<HTMLDivElement>(null);
-  const {route, updateQuery} = usePortal();
+  const {route, updateQuery, catalog} = usePortal();
+  const scope = standalone ? '' : catalog.workspace || 'session';
+  const pin = tabRevision(collection, entry, view, catalog.snapshot_at || catalog.indexed_at);
+  const readonlyState = new URLSearchParams(standalone ? '' : route.query.get('state') || '');
+  const values: [string, string][] = [
+    ['자료 범위', entry.key ? '실험 공통' : '공통 자료'],
+    ['유형', category(view)],
+  ];
+  for (const [key, label] of [
+    ['date', '관측일'],
+    ['layer', '레이어'],
+    ['method', '방법'],
+    ['position', '위치 기준'],
+    ['time', '시각'],
+  ]) {
+    const value = readonlyState.get(key);
+    if (value) values.push([label, value]);
+  }
+  const [measure, setMeasure] = useState<[string, string][]>([]);
+  const point = useInstrument({
+    title: view.label,
+    status: [
+      ...(readonlyState.has('date') ? [readonlyState.get('date')!] : []),
+      category(view),
+    ],
+    values: values.concat(measure),
+  });
   const latest = useRef({route, updateQuery});
   latest.current = {route, updateQuery};
   const [error, setError] = useState(false);
@@ -96,11 +118,34 @@ function Mounted({
     const root = host.shadowRoot || host.attachShadow({mode: 'open'});
     const base = '/api/collections/' + encodeURIComponent(collection.id) + '/';
     setError(false);
+    const session = panelSession(scope, pin, signal, root);
+    let timer: number | undefined;
+    let previous = '';
+    setMeasure([]);
+    function report(rows: [string, string][]) {
+      if (signal.aborted || !Array.isArray(rows)) return;
+      const items = rows
+        .slice(0, 20)
+        .filter(
+          (row) =>
+            Array.isArray(row) &&
+            row.length === 2 &&
+            row.every((v) => typeof v === 'string' && v.length <= 1024),
+        );
+      const serialized = JSON.stringify(items);
+      if (previous === serialized) return;
+      previous = serialized;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!signal.aborted) setMeasure(items);
+      }, 90);
+    }
     function replace(query: string) {
       if (standalone || signal.aborted || query.length > 4096 || local.current === query)
         return;
       const {route: current, updateQuery: replaceRoute} = latest.current;
       local.current = query;
+      remember(scope, 'native-query', pin, query);
       replaceRoute?.(
         change(current, {tab: 'analysis', view: view.id, state: query || undefined}),
       );
@@ -115,6 +160,8 @@ function Mounted({
       if (signal.aborted) return;
       await code.mount(root, {
         signal,
+        session,
+        report,
         view,
         base: location.origin + base + 'data-root/',
         experiment: entry.id,
@@ -127,6 +174,7 @@ function Mounted({
       if (!signal.aborted) setError(true);
     });
     return () => {
+      window.clearTimeout(timer);
       controller.abort();
       for (const video of root.querySelectorAll('video')) {
         video.pause();
@@ -135,7 +183,7 @@ function Mounted({
       }
       root.replaceChildren();
     };
-  }, [collection, entry, view, standalone, request]);
+  }, [collection, entry, view, standalone, request, pin, scope]);
   return (
     <>
       {error && (
@@ -143,7 +191,13 @@ function Mounted({
           등록된 분석 모듈 또는 자료를 확인하세요. 다른 탭은 계속 사용할 수 있습니다.
         </p>
       )}
-      <div data-native-panel="" data-scientific="" data-renderer={view.type} ref={ref} />
+      <div
+        onPointerEnter={() => point()}
+        data-native-panel=""
+        data-scientific=""
+        data-renderer={view.type}
+        ref={ref}
+      />
     </>
   );
 }
@@ -196,32 +250,113 @@ export function SharedEntry({route, catalog}: {route: Route; catalog: Catalog}) 
   );
 }
 
-export function Analysis({collection, entry}: {collection: Collection; entry: Entry}) {
-  const {route} = usePortal();
+type AnalysisProps = {collection: Collection; entry: Entry};
+export function Analysis(props: AnalysisProps) {
+  const {catalog} = usePortal();
+  return (
+    <AnalysisContent
+      key={JSON.stringify([
+        props.collection.id,
+        props.collection.version,
+        props.entry.id,
+        catalog.snapshot_at || catalog.indexed_at,
+      ])}
+      {...props}
+    />
+  );
+}
+
+function AnalysisContent({collection, entry}: AnalysisProps) {
+  const {route, catalog} = usePortal();
+  const scope = catalog.workspace || 'session';
+  const stamp = catalog.snapshot_at || catalog.indexed_at;
+  const key = JSON.stringify([collection.id, collection.version, entry.id, stamp]);
   const [expanded, setExpanded] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('');
+  const [bookmarks, setBookmarks] = useState(() => entryHistory(scope, key, entry));
   const active = route.query.get('view') || entry.views[0].id;
   const view = entry.views.find((v) => v.id === active);
-  const tabs = entry.views.filter((v) => includesAll(query, v.label, v.type, v.id, v.src));
+  const favorite = bookmarks.star.includes(active);
+  useEffect(() => {
+    if (view)
+      setBookmarks((old) => ({
+        ...old,
+        recent: [view.id, ...old.recent.filter((i) => i !== view.id)].slice(0, 10),
+      }));
+  }, [view]);
+  useEffect(() => remember(scope, 'analysis', key, bookmarks), [scope, key, bookmarks]);
+  const tabs = entry.views.filter(
+    (v) =>
+      (!filter || category(v) === filter) &&
+      includesAll(query, v.label, v.type, v.id, v.src, category(v)),
+  );
+  const categories = [...new Set(entry.views.map(category))];
+  const group = (ids: string[]) => ids.flatMap((id) => tabs.filter((v) => v.id === id));
+  function toggleFavorite() {
+    setBookmarks((old) => ({
+      ...old,
+      star: favorite ? old.star.filter((i) => i !== active) : [active, ...old.star],
+    }));
+  }
   const nav = useRef<HTMLElement>(null);
   const position = tabs.findIndex((x) => x.id === active);
-  const url = (id: string) => change(route, {tab: 'analysis', view: id, state: undefined});
+  const url = (id: string) => {
+    const item = entry.views.find((v) => v.id === id);
+    const query =
+      id === active
+        ? route.query.get('state')
+        : item && recall(scope, 'native-query', tabRevision(collection, entry, item, stamp));
+    return change(route, {
+      tab: 'analysis',
+      view: id,
+      state: typeof query === 'string' ? query : undefined,
+    });
+  };
   const step = (offset: number) => {
     const item = tabs[position + offset];
     if (item) location.hash = url(item.id);
   };
-  useEffect(() => {
-    const el = nav.current?.querySelector<HTMLElement>('[aria-current=page]');
+  useLayoutEffect(() => {
     const list = nav.current;
-    if (
-      el &&
-      list &&
-      (el.offsetLeft < list.scrollLeft ||
-        el.offsetLeft + el.offsetWidth > list.scrollLeft + list.clientWidth)
-    ) {
-      list.scrollLeft = el.offsetLeft - 16;
+    if (!list) return;
+    function reveal() {
+      const el = list?.querySelector<HTMLElement>('[aria-current=page]');
+      if (
+        el &&
+        list &&
+        (el.offsetLeft < list.scrollLeft ||
+          el.offsetLeft + el.offsetWidth > list.scrollLeft + list.clientWidth)
+      )
+        list.scrollLeft = Math.max(0, el.offsetLeft - 12);
     }
-  }, [active, query, expanded]);
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [active, query, expanded, filter]);
+  function jumpList(title: string, items: StudyView[]) {
+    if (!items.length) return null;
+    return (
+      <section>
+        <h3>{title}</h3>
+        {items.map((v) => (
+          <a
+            className="row"
+            key={v.id}
+            href={url(v.id)}
+            aria-current={v.id === active ? 'page' : undefined}
+            onClick={() => setMenu(false)}
+          >
+            <code>{entry.views.indexOf(v) + 1}</code>
+            <span>{v.label}</span>
+            <small>{category(v)}</small>
+          </a>
+        ))}
+      </section>
+    );
+  }
   return (
     <Expandable
       expanded={expanded}
@@ -247,6 +382,19 @@ export function Analysis({collection, entry}: {collection: Collection; entry: En
               </option>
             ))}
           </select>
+          {categories.length > 1 && (
+            <select
+              className="type-filter"
+              aria-label="분석 유형"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">전체 유형</option>
+              {categories.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          )}
           <label className="filter row">
             <Search />
             <input
@@ -255,13 +403,33 @@ export function Analysis({collection, entry}: {collection: Collection; entry: En
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && tabs[0]) location.hash = url(tabs[0].id);
+                if (!e.nativeEvent.isComposing && e.key === 'Enter' && tabs[0])
+                  location.hash = url(tabs[0].id);
               }}
             />
           </label>
           <small>
             {position < 0 ? '–' : position + 1} / {tabs.length}
           </small>
+          <button
+            aria-pressed={favorite}
+            className="quiet"
+            title="분석 즐겨찾기"
+            aria-label="분석 즐겨찾기"
+            disabled={!view}
+            onClick={toggleFavorite}
+          >
+            <Star fill={favorite ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            title="전체 분석 목록"
+            aria-label="전체 분석 목록"
+            aria-haspopup="dialog"
+            aria-expanded={menu}
+            onClick={() => setMenu(true)}
+          >
+            <ListFilter />
+          </button>
           <button title="이전 보기" disabled={position <= 0} onClick={() => step(-1)}>
             <ChevronLeft />
           </button>
@@ -284,20 +452,7 @@ export function Analysis({collection, entry}: {collection: Collection; entry: En
           ref={nav}
           className="analysis-tabs"
           aria-label="분석 보기"
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-              // A second arrow can arrive before the previous hashchange reaches React.
-              const links = Array.from(e.currentTarget.querySelectorAll('a'));
-              const focused = links.findIndex((anchor) => anchor === e.target);
-              const next =
-                (focused < 0 ? position : focused) + (e.key === 'ArrowLeft' ? -1 : 1);
-              if (tabs[next]) {
-                e.preventDefault();
-                location.hash = url(tabs[next].id);
-                links[next]?.focus();
-              }
-            }
-          }}
+          onKeyDown={(e) => moveFocus(e, 'a')}
         >
           {tabs.map((item) => (
             <a
@@ -312,6 +467,52 @@ export function Analysis({collection, entry}: {collection: Collection; entry: En
           ))}
           {!tabs.length && <small>일치하는 보기가 없습니다.</small>}
         </nav>
+        {menu && (
+          <Modal cls="analysis-picker" title="전체 분석 목록" close={() => setMenu(false)}>
+            <header className="row">
+              <h2>분석 보기</h2>
+              <small>
+                {tabs.length} / {entry.views.length}
+              </small>
+              <button className="quiet" onClick={() => setMenu(false)}>
+                닫기
+              </button>
+            </header>
+            <div className="filter row">
+              <Search />
+              <input
+                type="search"
+                aria-label="분석 목록 검색"
+                autoFocus
+                placeholder="보기 이름, 파일, 분석 유형"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+            {filter && (
+              <button className="quiet" onClick={() => setFilter('')}>
+                유형 필터 해제 · {filter}
+              </button>
+            )}
+            {jumpList('즐겨찾기', group(bookmarks.star))}
+            {jumpList('최근 사용', group(bookmarks.recent).slice(0, 4))}
+            {jumpList('등록 순서', tabs)}
+            {!tabs.length && <p>선택한 유형이나 검색어와 일치하는 보기가 없습니다.</p>}
+          </Modal>
+        )}
+        {position < 0 && view && (
+          <div className="row filter-notice">
+            현재 열린 보기는 필터 밖에 있습니다.
+            <button
+              onClick={() => {
+                setQuery('');
+                setFilter('');
+              }}
+            >
+              필터 해제
+            </button>
+          </div>
+        )}
         {!view ? (
           <p>
             등록되지 않은 보기입니다. <a href={url(entry.views[0].id)}>첫 탭 열기</a>

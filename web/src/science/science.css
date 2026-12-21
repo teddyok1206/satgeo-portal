@@ -128,3 +128,27 @@
   background: var(--raised);
   font-size: var(--label-size);
 }
+.science input[type='range'] {
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+}
+.science input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  background: var(--border-control);
+  border-radius: var(--radius-sm);
+}
+.science input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+.science input[type='range']:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  background: var(--accent);
+}
+.science-time input[type='range']::-webkit-slider-thumb {
+  background: var(--accent);
+}
