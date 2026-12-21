@@ -16,7 +16,12 @@ sys.path.insert(0, str(BASE))
 
 def main() -> int:
     """Dispatch offline producer, indexing, verification and local server commands."""
-    from app import contract, control, extensions, index, lineage, personal, safe, settings
+    from app import contract, control, daily, extensions, index, lineage, personal, safe, settings
+
+    if daily.installed():
+        result = daily.dispatch(sys.argv[1] if len(sys.argv) > 1 else "--help", sys.argv[2:])
+        if result is not None:
+            return result
 
     parser = argparse.ArgumentParser(prog="./portal")
     commands = parser.add_subparsers(dest="operation", required=True)

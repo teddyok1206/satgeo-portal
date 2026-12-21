@@ -146,7 +146,7 @@ def mount(
                     authorized,
                 )
             )
-            disconnected = asyncio.create_task(request.receive())
+            disconnected = asyncio.ensure_future(request.receive())
             try:
                 done, _ = await asyncio.wait(
                     (operation, disconnected), return_when=asyncio.FIRST_COMPLETED

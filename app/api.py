@@ -118,6 +118,7 @@ def create_app(
         catalog.require_cache = True
         catalog.refresh()
         catalog.frozen = True
+        catalog.items = {k: v for k, v in catalog.items.items() if v["preview"] != "metadata"}
     watcher = None if readonly else discovery.Watcher(root, catalog.cache)
 
     @asynccontextmanager
@@ -148,6 +149,36 @@ def create_app(
     monitor = profile.observer if profile else Monitor(root, roster["services"])
     if not profile:
         control.mount(app, root, roster, monitor, registry_dir)
+    elif profile.managed_service and registry_dir:
+        from app.supervisor import Detached
+
+        managed = profile.managed_service
+        observer = profile.observer
+        observer.managed = Detached(root, managed, registry_dir.parent.parent)
+        control.mount(app, root, {"services": [managed]}, observer, registry_dir)
+        describe = observer.describe
+
+        def scoped(sid: str, state: dict[str, Any]) -> dict[str, Any]:
+            if sid == managed["id"]:
+                checked = describe(sid, state)
+                if "management" in checked:
+                    return checked
+            return observer.describe_only(sid, state)
+
+        observer.describe = scoped
+    version = (index.PORTAL / "VERSION").read_text().strip()
+    try:
+        metadata = json.loads(safe.read_bytes(DIST, "build.json", 4096))
+    except (OSError, ValueError):
+        metadata = {}
+    commit = metadata.get("commit", "unversioned")
+    if metadata.get("version") != version:
+        commit = "unverified"
+    label = profile.version if profile else "local"
+    build = f"{version} · {commit[:12]} · {label}"
+    if profile:
+        roster["observation"]["build"] = build
+    roster["build"] = build
     service_ids = {s["id"] for s in roster["services"]}
 
     @app.middleware("http")
@@ -160,10 +191,14 @@ def create_app(
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
-        if profile and (
-            request.method != "GET"
-            or request.url.path.startswith("/api/control")
-            or request.url.path.endswith("/log")
+        if (
+            profile
+            and not profile.permits_control(request.method, request.url.path)
+            and (
+                request.method != "GET"
+                or request.url.path.startswith("/api/control")
+                or request.url.path.endswith("/log")
+            )
         ):
             return JSONResponse({"detail": "Read-only profile"}, status_code=403)
         response = await call_next(request)
@@ -199,7 +234,10 @@ def create_app(
     def health() -> dict[str, str]:
         return {
             "service": "satgeo-portal",
-            **({"build": profile.version, "mode": "observe"} if profile else {}),
+            "build": build,
+            "commit": commit,
+            "profile": label,
+            **({"mode": "observe"} if profile else {}),
             "version": (index.PORTAL / "VERSION").read_text().strip(),
         }
 

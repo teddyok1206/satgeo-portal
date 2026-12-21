@@ -9,7 +9,7 @@
     "typecheck": "npm run register && tsc --noEmit",
     "lint": "npm run typecheck && prettier --check src tests scripts",
     "format": "prettier --write src tests scripts",
-    "build": "npm run typecheck && node_modules/@esbuild/darwin-arm64/bin/esbuild src/app.tsx --bundle --minify --outfile=dist/app.js && cp src/index.html src/mark.svg dist/",
+    "build": "npm run typecheck && node_modules/@esbuild/darwin-arm64/bin/esbuild src/app.tsx --bundle --minify --outfile=dist/app.js && cp src/index.html src/mark.svg dist/ && node scripts/build-info.mjs",
     "test": "npm run register && node --test tests/*.test.mjs",
     "register": "node scripts/register.mjs"
   },

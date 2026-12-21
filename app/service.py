@@ -30,7 +30,14 @@ def process() -> psutil.Process | None:
     try:
         data = json.loads(safe.read_bytes(STATE.parent, STATE.name, 4096))
         proc = psutil.Process(data["pid"])
-        if proc.create_time() == data["started"] and proc.cmdline() == command(data["token"]):
+        if (
+            proc.create_time() == data["started"]
+            and proc.cmdline() == command(data["token"])
+            and proc.uids().effective == os.getuid()
+            and proc.exe() == os.path.realpath(sys.executable)
+            and proc.cwd() == str(index.PORTAL)
+            and os.getsid(proc.pid) == proc.pid
+        ):
             return proc
     except (OSError, ValueError, TypeError, KeyError, psutil.Error):
         pass
