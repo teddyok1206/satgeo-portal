@@ -63,7 +63,10 @@
   flex: 2;
 }
 .science-layer output {
-  width: 4ch;
+  flex: none;
+  text-align: end;
+  white-space: nowrap;
+  min-width: 5ch;
   font-size: var(--label-size);
 }
 .science-layer button {
@@ -76,7 +79,7 @@
 }
 .science-plane {
   position: relative;
-  background: var(--accent);
+  background: var(--psf-missing);
   margin: var(--space-1) 0;
   cursor: crosshair;
 }
@@ -85,7 +88,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  border: 1px solid var(--caution);
+  border: 1px solid var(--psf-probe);
   transform: translate(-50%, -50%);
   box-shadow: 0 0 0 1px black;
   pointer-events: none;

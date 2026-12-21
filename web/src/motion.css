@@ -38,7 +38,7 @@
   margin-inline-start: 0.21em;
 }
 .orbit {
-  stroke: #e5ddff;
+  stroke: var(--selected-text);
   stroke-dasharray: 1;
   animation: draw-orbit var(--motion-extended) var(--ease-in-out) both;
 }
@@ -47,7 +47,7 @@
   animation: enter-page var(--motion-normal) var(--ease-out);
 }
 .search-box[open] {
-  animation: enter-page var(--motion-medium) var(--ease-out);
+  animation: enter-page var(--motion-fast) var(--ease-out);
 }
 @keyframes fade-in {
   from {

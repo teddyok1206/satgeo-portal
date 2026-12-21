@@ -1,0 +1,72 @@
+/* Stable aliases are also consumed by reviewed, locally supplied renderers. */
+:root {
+  /* Interface */
+  --canvas: #1d1e23;
+  --panel: #191a1f;
+  --toolbar: #1c1d22;
+  --raised: #25262d;
+  --hover: #2b2c34;
+  --pressed: #343640;
+  --border: #34353d;
+  --line: #2c2d34;
+  --border-control: #737784;
+  --text: #dfdfe6;
+  --bright: #f0f0f5;
+  --dim: #a1a3b1;
+  --soft: #bfc0cd;
+  --accent: #69dcff;
+  --selected: #20343e;
+  --selected-text: #d4f4ff;
+  --focus: var(--accent);
+  --action: #5ccfca;
+  --action-hover: #aeefff;
+  --action-text: #021014;
+  --media: #121318;
+  --meter: #97bdc5;
+  --hint-surface: #342e25;
+  --stroke: 1px solid var(--border);
+  --ring: 2px solid var(--focus);
+  --floating: 0 12px 36px #0006;
+
+  /* Status must remain legible on selected rows as well as the workspace. */
+  --good: #86d4b6;
+  --caution: #e1b779;
+  --bad: #f09a9c;
+  --running: #93c6f7;
+
+  /* Scientific marks are independent of focus, action and selection colors. */
+  --psf-missing: #c0aff9;
+  --psf-probe: #e1b779;
+  --network-edge: #c0aff9;
+  --plot-mark: #ab99e6;
+  --plot-emphasis: #d0c0fe;
+  --series-mark: #ad9ae5;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-panel: 8px;
+  --toolbar-height: 44px;
+  --control-height: 32px;
+  --icon-hit: 28px;
+  --workspace-width: 1500px;
+  --gutter: clamp(16px, 2.5cqi, 40px);
+  --icon-size: 16px;
+  --icon-stroke: 1.75;
+  --title-size: 22px;
+  --experiment-size: 20px;
+  --section-size: 16px;
+  --body-size: 14px;
+  --control-size: 13px;
+  --label-size: 12px;
+  --sans:
+    -apple-system, BlinkMacSystemFont, Inter, Pretendard, 'Apple SD Gothic Neo', system-ui,
+    sans-serif;
+  --mono: 'SFMono-Regular', 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}

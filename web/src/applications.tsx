@@ -416,7 +416,7 @@ function EmbeddedApp({
       <div className="row wrap app-launch">
         <Badge state={state} />
         <button
-          className="accent"
+          className="primary"
           ref={launcher}
           data-action="open-app"
           aria-expanded={presentation !== 'closed'}

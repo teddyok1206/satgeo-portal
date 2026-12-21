@@ -10,7 +10,7 @@ button.figure[data-scientific] img,
 
 button.figure[data-scientific],
 button.figure[data-scientific]:hover:not(:disabled) {
-  background: #efeff3;
+  background: var(--media);
 }
 
 .lightbox .zoom {

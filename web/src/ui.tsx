@@ -251,7 +251,7 @@ export function Basket() {
           <X />
         </button>
       ))}
-      <a className="button accent" href={comparison(checked[0], checked[1])}>
+      <a className="button primary" href={comparison(checked[0], checked[1])}>
         <GitCompareArrows />
         {checked.length === 2 ? '선택 비교' : '비교 대상 선택'}
       </a>

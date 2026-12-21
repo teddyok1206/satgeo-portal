@@ -50,6 +50,8 @@
   border-bottom: var(--stroke);
 }
 .analysis-tabs a {
+  flex: none;
+  min-height: var(--control-height);
   padding: 6px 10px;
   white-space: nowrap;
   font-size: 13px;

@@ -106,8 +106,8 @@ const pages: [string, string, LucideIcon][] = [
   ['projects', '프로젝트', Folder],
   ['compare', '실험 비교', GitCompareArrows],
   ['graph', '연구 그래프', Network],
-  ['storage', '저장공간', HardDrive],
   ['outputs', '연구 성과', BookOpen],
+  ['storage', '저장공간', HardDrive],
   ['services', '서비스', Activity],
   ['settings', '설정', Settings2],
 ];
@@ -155,6 +155,9 @@ function Explorer({
           <a
             href={link(id)}
             key={id}
+            data-group={
+              ['experiments', 'projects', 'storage', 'settings'].includes(id) ? '' : undefined
+            }
             aria-current={
               (view.page === 'publications' ? 'outputs' : view.page) === id
                 ? 'page'

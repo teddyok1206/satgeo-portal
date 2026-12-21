@@ -73,7 +73,7 @@ function Network({data, props}: {data: ReturnType<typeof readGraph>; props: Modu
                 id === selected?.id
                   ? 'var(--bright)'
                   : related.has(id)
-                    ? 'var(--accent)'
+                    ? 'var(--network-edge)'
                     : 'var(--dim)'
               }
               strokeWidth={id === selected?.id ? 6 : 3}

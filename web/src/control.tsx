@@ -267,7 +267,7 @@ export function Controls({
             data-control={action}
             onClick={() => run(action)}
             disabled={!!pending || failed}
-            className={action === 'start' ? 'accent' : ''}
+            className={action === 'start' ? 'primary' : ''}
           >
             {action === 'start' ? <Play /> : action === 'stop' ? <Square /> : <RotateCcw />}
             {pending === action

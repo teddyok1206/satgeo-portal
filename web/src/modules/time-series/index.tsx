@@ -92,7 +92,7 @@ function Series({rows, config}: {rows: string[][]; config: ModuleProps['config']
                 )
                 .join(' ')}
               fill="none"
-              stroke="#ad9ae5"
+              stroke="var(--series-mark)"
               strokeWidth="2"
             />
             {grid.map(({x, y, i}) => (
@@ -101,7 +101,7 @@ function Series({rows, config}: {rows: string[][]; config: ModuleProps['config']
                 cx={x}
                 cy={y}
                 r={i === selected.i ? 5 : 2}
-                fill={i === selected.i ? '#fff' : '#ad9ae5'}
+                fill={i === selected.i ? '#fff' : 'var(--series-mark)'}
               />
             ))}
             <text x="14" y="15" fontSize="12" fill="currentColor">
