@@ -1,3 +1,4 @@
+import {experimentQuery} from './columns.ts';
 import {defaultSize, minimum, maximum, selectedChoices, type Side} from './panes.ts';
 import {usePanes} from './use-layout.ts';
 import {ShortcutHelp, useCommands} from './keys.tsx';
@@ -146,6 +147,24 @@ function Explorer({
         {pages.map(([id, name, Icon]) => (
           <a
             href={link(id)}
+            onClick={(event) => {
+              if (
+                id !== 'experiments' ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey ||
+                (view.page === 'experiments' && !view.id && !view.query.has('collection'))
+              )
+                return;
+              const saved = experimentQuery(
+                readPreference(catalog.workspace || 'session', 'catalog-query'),
+              );
+              if (saved) {
+                event.preventDefault();
+                location.hash = link(id) + '?' + saved;
+              }
+            }}
             key={id}
             data-group={
               ['experiments', 'projects', 'storage', 'settings'].includes(id) ? '' : undefined

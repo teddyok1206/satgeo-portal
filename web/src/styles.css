@@ -845,9 +845,125 @@ tbody tr:hover {
   white-space: nowrap;
 }
 .research td {
-  padding-block: 11px;
+  padding-block: var(--space-2);
 }
-.research td:nth-child(3) {
+.research:has(colgroup) {
+  table-layout: fixed;
+}
+.research:has(colgroup) th {
+  padding: 0;
+  position: relative;
+}
+.research:has(colgroup) td {
+  padding-inline: var(--space-2);
+}
+.research .extra {
+  text-align: right;
+}
+.research .topic,
+.research td .clip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 24px;
+}
+.research td small.clip {
+  margin: 0;
+  line-height: 18px;
+}
+.research td input[type='checkbox'] {
+  margin: 0;
+  vertical-align: middle;
+}
+.research tr:has(input:checked) {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.research tr:has(input:checked):hover {
+  background: var(--hover);
+}
+.research tr:focus-within {
+  outline: 1px solid var(--border-control);
+  outline-offset: -1px;
+}
+.research tr th .row {
+  gap: 0;
+}
+.column-sort {
+  background: transparent;
+  border-color: transparent;
+  color: var(--soft);
+  gap: 2px;
+  font-size: var(--label-size);
+  justify-content: start;
+  padding-inline: 7px 0;
+  flex: 1;
+}
+.column-sort .lucide {
+  width: 13px;
+}
+th.extra .column-sort {
+  justify-content: end;
+  padding-left: 0;
+}
+th[aria-sort] .column-sort {
+  color: var(--accent);
+}
+.column-grip {
+  width: 18px;
+  flex: none;
+  cursor: col-resize;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  touch-action: none;
+}
+.column-grip:after {
+  content: '';
+  width: 1px;
+  height: 14px;
+  background: var(--border-control);
+}
+.column-grip:is(:hover, :focus-visible, :active):after {
+  background: var(--accent);
+  width: 2px;
+  height: 20px;
+}
+.list-tools .row {
+  gap: 16px;
+}
+#column-options .row.wrap {
+  justify-content: flex-end;
+  margin: 0 0 12px;
+  gap: 16px;
+}
+#column-options label {
+  cursor: pointer;
+  font-size: var(--control-size);
+  min-height: 28px;
+}
+.resume {
+  color: var(--soft);
+  gap: 12px;
+  margin-bottom: var(--space-3);
+  min-height: 36px;
+  white-space: nowrap;
+}
+.resume .clip {
+  font-size: var(--control-size);
+}
+.resume code {
+  color: var(--bright);
+}
+.resume:hover .clip {
+  color: var(--accent);
+}
+.resume svg:last-child {
+  color: var(--dim);
+}
+
+.research:not(:has(colgroup)) td:nth-child(3) {
   width: 100%;
   white-space: normal;
 }
@@ -864,7 +980,9 @@ tbody tr:hover {
 .files-count {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
+  min-height: 24px;
+  gap: 4px;
 }
 .files-count .lucide {
   color: var(--dim);
@@ -1421,7 +1539,7 @@ dialog::backdrop {
 }
 /* Narrow workspaces retain independent horizontal scrolling for data. */
 @container (max-width:810px) {
-  .research .extra {
+  .research:not(:has(colgroup)) .extra {
     display: none;
   }
   .gallery {

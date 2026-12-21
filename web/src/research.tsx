@@ -1,7 +1,10 @@
+import {ResearchList} from './experiment-table.tsx';
+import {experimentQuery} from './columns.ts';
+import {savePreference} from './preferences.ts';
 import {Analysis, CollectionLinks, SharedEntry, collectionFor} from './collection.tsx';
 import {useFilePage} from './file-page.ts';
 import {AreaOverview} from './applications.tsx';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {ChevronRight, Clock3, Folder, Search, HardDrive} from 'lucide-react';
 import {
   bytes,
@@ -19,6 +22,7 @@ import {
   provenance,
   treeState,
   result,
+  route as parseRoute,
   selectRun,
   statuses,
   title,
@@ -49,90 +53,6 @@ import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
 
-function ResearchList({list}: {list: Experiment[]}) {
-  const {route, arrivals, lastExperiment} = usePortal();
-  const [localPage, setLocalPage] = useState(0);
-  const fullList = route.page === 'experiments' && !route.id;
-  const page = fullList
-    ? Math.max(0, Number.parseInt(route.query.get('p') || '0', 10) || 0)
-    : localPage;
-  function setPage(value: number) {
-    if (fullList) location.hash = change(route, {p: value ? String(value) : undefined});
-    else setLocalPage(value);
-  }
-  const limit = 50;
-  const current = Math.min(page, Math.max(0, Math.ceil(list.length / limit) - 1));
-  if (!list.length) return <Empty>일치하는 실험이 없습니다.</Empty>;
-  return (
-    <>
-      <div className="scroll">
-        <table className="research">
-          <thead>
-            <tr>
-              <th aria-label="비교" />
-              <th>실험 ID</th>
-              <th>연구 주제</th>
-              <th>상태</th>
-              <th className="extra">실행</th>
-              <th className="extra">결과물</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.slice(current * limit, (current + 1) * limit).map((e) => {
-              const href = link('experiments', e.key);
-              const total = e.artifact_count ?? files(e).length;
-              return (
-                <tr
-                  key={e.key}
-                  data-experiment={e.key}
-                  data-arrival={arrivals?.has(e.key) || undefined}
-                  data-recent={e.key === lastExperiment || undefined}
-                >
-                  <td>
-                    <ComparePick item={{key: e.key, run: selectRun(e)?.run_id}} compact />
-                  </td>
-                  <td>
-                    <a href={href}>
-                      <code>{e.experiment_id}</code>
-                    </a>
-                  </td>
-                  <td>
-                    <a className="topic" href={href} title={e.objective || e.title}>
-                      {title(e)}
-                    </a>
-                    {route.page === 'experiments' && (
-                      <small>
-                        {e.project_id} · {e.series_id}
-                      </small>
-                    )}
-                  </td>
-                  <td title={e.status_note}>
-                    <Status value={e.status} />
-                  </td>
-                  <td className="extra">{e.runs.length || '—'}</td>
-                  <td className="extra">
-                    {total ? (
-                      <a
-                        className="files-count"
-                        href={link('experiments', e.key, {tab: 'results'})}
-                      >
-                        {total}
-                        <ChevronRight />
-                      </a>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <Pagination total={list.length} page={current} limit={limit} setPage={setPage} />
-    </>
-  );
-}
 function ProjectsList() {
   const {catalog} = usePortal();
   return (
@@ -176,7 +96,16 @@ function Gallery({list}: {list: FileRef[]}) {
   );
 }
 export function Overview() {
-  const {catalog} = usePortal();
+  const {catalog, recent} = usePortal();
+  const resume = recent?.find((hash) => {
+    const entry = parseRoute(hash);
+    if (entry.page !== 'experiments') return false;
+    const e = catalog.experiments.find((v) => v.key === entry.id);
+    const run = entry.query.get('run');
+    return !!e && (!run || !!selectRun(e, run));
+  });
+  const position = resume ? parseRoute(resume) : undefined;
+  const item = catalog.experiments.find((v) => v.key === position?.id);
   const latest = catalog.experiments
     .flatMap(files)
     .filter((r) => r.file.preview === 'image')
@@ -195,6 +124,17 @@ export function Overview() {
       >
         연구 개요
       </Head>
+      {item && resume && (
+        <a href={resume} className="resume row" title={item.title}>
+          <Clock3 />
+          <span>이어서 보기</span>
+          <code>
+            {item.experiment_id} {position?.query.get('run')}
+          </code>
+          <span className="clip">{title(item)}</span>
+          <ChevronRight />
+        </a>
+      )}
       <AreaOverview />
       {latest.length > 0 && (
         <>
@@ -289,6 +229,12 @@ export function ProjectPage({project}: {project?: Project}) {
 }
 export function Experiments() {
   const {catalog, route, updateQuery} = usePortal();
+  const scope = catalog.workspace || 'session';
+  const query = route.query.toString();
+  useEffect(() => {
+    if (!new URLSearchParams(query).has('collection'))
+      savePreference(scope, 'catalog-query', experimentQuery(query));
+  }, [scope, query]);
   if (route.query.has('collection')) return <SharedEntry route={route} catalog={catalog} />;
   const q = route.query.get('q') || '';
   const project = route.query.get('project') || '',
@@ -328,6 +274,7 @@ export function Experiments() {
           <Search />
           <input
             type="search"
+            aria-label="실험 검색"
             placeholder="실험 ID, 제목, 데이터셋 검색"
             value={q}
             onChange={(ev) =>
@@ -363,9 +310,6 @@ export function Experiments() {
         />
       </div>
       <Basket />
-      <Section>
-        실험 목록 <small>{list.length}</small>
-      </Section>
       <ResearchList list={list} key={route.query.toString()} />
     </>
   );
