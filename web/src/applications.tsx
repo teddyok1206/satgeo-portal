@@ -212,10 +212,10 @@ function VerifyButton({service}: {service: Service}) {
         {pending ? '확인 중' : blocked ? '조회 보류' : '개별 확인'}
       </button>
       <small>
-        {service.managed_display
+        {service.operational || service.managed_display
           ? state.management?.actions?.length
             ? '인증 후 제어'
-            : '표시 서버 · 잠김'
+            : '제어 잠김'
           : '제어 불가'}
       </small>
       <small className="check-feedback" role="status">
@@ -276,6 +276,7 @@ function ServiceList({items}: {items: Service[]}) {
                   {service.observation && (
                     <small>{observationLabels[service.observation]}</small>
                   )}
+                  {state.pid && <small>PID {state.pid}</small>}
                   {state.child_pid && <small>수집기 PID {state.child_pid}</small>}
                   {state.stale && <small>마지막 확인 {stamp(state.checked_at)}</small>}
                   {service.observation && service.capabilities.includes('jobs') && (
@@ -290,7 +291,10 @@ function ServiceList({items}: {items: Service[]}) {
                 <td>{numeric(state.cpu_percent, '%')}</td>
                 <td>{bytes(state.memory_bytes)}</td>
                 <td>{numeric(state.latency_ms, ' ms')}</td>
-                <td>{stamp(state.checked_at)}</td>
+                <td>
+                  {stamp(state.checked_at)}
+                  {state.updated_at && <small>자료 {stamp(state.updated_at)}</small>}
+                </td>
               </tr>
             );
           })}
@@ -343,7 +347,8 @@ function EmbeddedApp({
   const [revision, setRevision] = useState(0);
   const access = useWebAccess(service, state);
   const {checking, check} = useMonitor();
-  const displayId = service?.observation === 'display' ? service.id : undefined;
+  const displayId =
+    service?.operational || service?.observation === 'display' ? service.id : undefined;
   // Keep only the visible, explicitly opened local display alive. No fleet probes.
   useEffect(() => {
     if (!open || !displayId || !service) return;
@@ -416,14 +421,16 @@ function EmbeddedApp({
       {access.message}
       {verifying ? (
         <p className="hint" role="status">
-          표시 서버를 확인하는 중입니다.
+          서버를 확인하는 중입니다.
         </p>
       ) : !url ? (
         <p className="hint">
           {state.status === 'stopped'
-            ? service?.observation
-              ? '표시 서버가 중지되어 있습니다. 별도 실행 도구의 상태를 확인하세요.'
-              : '기존 앱이 실행 중이지 않습니다. 실행 안내를 확인한 뒤 상태를 다시 조회하세요.'
+            ? service?.operational
+              ? '서비스 제어에서 서버를 시작하세요.'
+              : service?.observation
+                ? '표시 서버가 중지되어 있습니다. 별도 실행 도구의 상태를 확인하세요.'
+                : '기존 앱이 실행 중이지 않습니다. 실행 안내를 확인한 뒤 상태를 다시 조회하세요.'
             : '대상 서버의 신원과 응답을 확인할 수 없어 연결을 차단했습니다.'}{' '}
           {state.error}
         </p>
@@ -488,11 +495,15 @@ function EmbeddedApp({
             data-app-frame={app.id}
             title={app.title}
             src={url}
-            sandbox="allow-scripts allow-same-origin"
+            sandbox={
+              service?.operational
+                ? 'allow-scripts allow-same-origin allow-downloads allow-forms allow-modals'
+                : 'allow-scripts allow-same-origin'
+            }
             referrerPolicy="no-referrer"
           />
           <small>
-            {service?.observation
+            {service?.observation && !service.operational
               ? '격리된 표시 전용 화면입니다. 운영 서비스와 장비를 제어하지 않습니다.'
               : '기존 앱의 화면입니다. 내부 동작은 실제 시스템에 적용될 수 있습니다. 표시되지 않으면 새 탭으로 여세요.'}
           </small>
@@ -522,7 +533,9 @@ function ApplicationDetail({app}: {app: Application}) {
       <Head>{app.title}</Head>
       {app.description !== note?.detail && <p>{app.description}</p>}
       <ObservationSummary app={app} />
-      {data.observation && (app.archive || mode !== 'display' || !service?.url) ? (
+      {data.observation &&
+      !service?.operational &&
+      (app.archive || mode !== 'display' || !service?.url) ? (
         <>
           {service && !app.archive && (
             <div className="row wrap">
@@ -551,18 +564,34 @@ function ApplicationDetail({app}: {app: Application}) {
             state.embed,
             state.responding,
             service?.url,
-            state.status,
+            service?.operational && state.responding ? 'live' : state.status,
           ].join('|')}
           {...{app, service, state}}
         />
       )}
-      {service && (!data.observation || service.managed_display) && (
+      {service && (!data.observation || service.managed_display || service.operational) && (
         <Controls
           key={service.id}
           service={service}
           state={state}
           requestOpen={(generation) => setRequest({generation, expires: Date.now() + 30000})}
         />
+      )}
+      {service?.operational && (
+        <>
+          <div className="row wrap">
+            <small>
+              PID {state.pid ?? missing}　 CPU {numeric(state.cpu_percent, '%')}　 메모리{' '}
+              {bytes(state.memory_bytes)}　 최근 데이터 {stamp(state.updated_at)}
+            </small>
+          </div>
+          {state.children?.map((child) => (
+            <small key={child.pid}>
+              {child.role} · PID {child.pid}　
+            </small>
+          ))}
+          {note?.artifact && <ArchivePanel app={app} note={note} />}
+        </>
       )}
       <AppSignals app={app} />
       {(!app.archive || items.length > 0) && (
@@ -772,7 +801,7 @@ function ServiceDetail({service}: {service: Service}) {
         <small>마지막 확인 {stamp(state.checked_at)}</small>
       </div>
       <p>{service.description}</p>
-      {service.observation && !service.managed_display ? (
+      {service.observation && !service.managed_display && !service.operational ? (
         <p className="observation-note">
           {observationLabels[service.observation]} · 제어 및 로그 조회 불가
         </p>
@@ -799,6 +828,15 @@ function ServiceDetail({service}: {service: Service}) {
           ['프로세스 ID', state.pid ?? missing],
           ['마지막 정상 응답', stamp(state.last_healthy)],
           ['수집기 PID', state.child_pid],
+          ['최근 데이터 갱신', stamp(state.updated_at)],
+          [
+            '계산 엔진',
+            state.engine &&
+              {ready: '준비 완료', starting: '초기화 중', unavailable: '사용 불가'}[
+                state.engine
+              ],
+          ],
+          ['하위 프로세스', state.children?.map((c) => c.role + ' · ' + c.pid).join(' / ')],
           [
             '시작 시각',
             state.started_at
@@ -839,7 +877,7 @@ function ServiceDetail({service}: {service: Service}) {
           ['실행 파일', service.identity.executable],
           [
             '등록 주소',
-            !service.observation || service.observation === 'display'
+            !service.observation || service.operational || service.observation === 'display'
               ? service.url || (service.host && service.host + ':' + service.port)
               : service.port
                 ? '루프백 포트 ' + service.port
@@ -848,7 +886,7 @@ function ServiceDetail({service}: {service: Service}) {
           ['상태 경로', service.health?.path],
           [
             '확인 간격',
-            service.observation
+            service.observation && !service.operational
               ? service.observation === 'blocked'
                 ? '조회 보류'
                 : '개별 요청'
@@ -857,7 +895,7 @@ function ServiceDetail({service}: {service: Service}) {
           ['제한 시간', service.timeout + '초'],
           [
             '권한',
-            service.observation && !service.managed_display
+            service.observation && !service.managed_display && !service.operational
               ? '제어 불가'
               : state.management && !state.management.blocked
                 ? '조회 및 승인된 제어'
@@ -910,18 +948,25 @@ export function Services() {
   return (
     <>
       <Head actions={<Retry />}>서비스</Head>
-      {data.observation && (
+      {data.services.some((s) => s.operational) ? (
         <aside className="observation-note">
-          <strong>
-            {data.services.some((s) => s.managed_display)
-              ? '운영 서비스는 관측 전용 · 전용 표시 서버만 개별 인증 후 제어'
-              : '관측 전용 · 제어 불가'}
-          </strong>
-          <p>
-            목록은 저장된 상태만 읽습니다. 개별 확인으로 선택한 서비스만 조회합니다. 프로세스
-            실행 여부와 웹 응답은 구분하며 작업 수 미확인은 0건을 뜻하지 않습니다.
-          </p>
+          앱을 선택해 실행·종료·자동 시작을 관리합니다. 포털을 닫아도 각 앱은 유지됩니다. 작업
+          상태가 확인되지 않으면 종료할 수 없습니다.
         </aside>
+      ) : (
+        data.observation && (
+          <aside className="observation-note">
+            <strong>
+              {data.services.some((s) => s.managed_display)
+                ? '운영 서비스는 관측 전용 · 전용 표시 서버만 개별 인증 후 제어'
+                : '관측 전용 · 제어 불가'}
+            </strong>
+            <p>
+              목록은 저장된 상태만 읽습니다. 개별 확인으로 선택한 서비스만 조회합니다.
+              프로세스 실행 여부와 웹 응답은 구분하며 작업 수 미확인은 0건을 뜻하지 않습니다.
+            </p>
+          </aside>
+        )
       )}
       {!data.services.length || failed ? <Unavailable /> : null}
       {route.id && data.services.length > 0 && (
@@ -982,8 +1027,10 @@ export function Settings() {
       <Section>서비스 조회</Section>
       {data.observation && (
         <p className="observation-note">
-          연구 읽기 전용 · {data.observation.build} · 아래 주기는 포털에 저장된 목록에만
-          적용됩니다.
+          연구 색인 고정 · {data.observation.build} ·{' '}
+          {data.services.some((s) => s.operational)
+            ? '자동 시작은 각 앱의 서비스 제어에서 설정합니다.'
+            : '아래 주기는 저장 목록에만 적용됩니다.'}
         </p>
       )}
       <label className="row wrap">
@@ -1017,7 +1064,11 @@ export function Settings() {
         </a>
       ))}
       <Section>로컬 범위</Section>
-      {data.observation ? (
+      {data.services.some((s) => s.operational) ? (
+        <p>
+          실제 앱은 Mac 승인 또는 단기 코드로 제어합니다. 장비·원격 명령은 제공하지 않습니다.
+        </p>
+      ) : data.observation ? (
         <p>서비스 시작·중지·재시작, 작업 제출과 로그 조회는 허용되지 않습니다.</p>
       ) : (
         <p>

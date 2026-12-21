@@ -835,7 +835,12 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
           <ShieldCheck />
           <IndexNotice change={change} />
           {build ? (
-            <code>{build} · 연구 읽기 전용</code>
+            <code>
+              {build} ·{' '}
+              {monitor.data.services.some((s) => s.operational)
+                ? '연구 색인 고정'
+                : '연구 읽기 전용'}
+            </code>
           ) : change.indexed?.enabled === false ? (
             '수동 색인'
           ) : (

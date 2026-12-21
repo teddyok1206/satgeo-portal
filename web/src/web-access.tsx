@@ -4,7 +4,7 @@ import {navigationUrl, verifyNavigation, type Service, type State} from './servi
 
 export function LaunchWarning({service}: {service?: Service}) {
   if (service?.type !== 'web') return null;
-  if (service.observation)
+  if (service.observation && !service.operational)
     return (
       <span className="launch-warning" data-launch-warning="">
         {service.observation === 'display'

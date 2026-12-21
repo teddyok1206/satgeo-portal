@@ -147,7 +147,8 @@ export function MonitorProvider({children}: {children: ReactNode}) {
         const payload: ServicesResponse = await response.json();
         if (!validResponse(payload)) throw Error();
         if (active && before === revision.current) {
-          readOnly.current = !!payload.observation;
+          readOnly.current =
+            !!payload.observation && !payload.services.some((s) => s.operational);
           setData(expireObservations(payload, Date.now()));
           setFailed(false);
         }

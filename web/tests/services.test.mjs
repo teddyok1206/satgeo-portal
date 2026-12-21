@@ -173,3 +173,14 @@ test('manual service polling is silent on visibility return and after retries', 
   assert.equal(shouldPoll(5, true, false, false), true);
   assert.equal(shouldPoll(5, true, false, true), false);
 });
+
+test('operational UI requires a verified owner and responsive web listener independently of engine state', () => {
+  const live = {...service, observation: 'operational', operational: true};
+  for (const status of ['starting', 'running', 'degraded']) {
+    const open = {...state, status, management: {owned: true}};
+    assert.equal(verifiedUrl(live, open), service.url);
+    assert.equal(verifiedUrl(live, {...open, management: {owned: false}}), undefined);
+    assert.equal(verifiedUrl(live, {...open, responding: false}), undefined);
+    assert.equal(verifiedUrl(live, {...open, status: 'stopped'}), undefined);
+  }
+});

@@ -1,5 +1,6 @@
 """Loopback research reader and opt-in service controls with no general-purpose filesystem endpoints."""
 
+import asyncio
 import csv
 import hashlib
 import json
@@ -16,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
-from app import artifacts, browse, index, observation, registry, safe
+from app import artifacts, browse, index, observation, operations, registry, safe
 from app.monitor import Monitor
 
 HOST = "127.0.0.1"
@@ -115,6 +116,8 @@ def create_app(
     profile_dir = registry_dir.parent if registry_dir else None
     installed = (index.PORTAL / ".local/daily.json").exists()
     readonly = profile_dir is not None and (profile_dir / "observation.json").is_file()
+    deployment: dict[str, Any] = {}
+    live: operations.Operations | None = None
     if installed:
         from app import daily
 
@@ -125,7 +128,7 @@ def create_app(
             or catalog.cache != index.CACHE
         ):
             raise ValueError("Daily snapshot and private registry required")
-        daily.verify_installation()
+        deployment, _ = daily.verify_installation()
     if readonly:
         catalog.require_cache = True
         catalog.refresh()
@@ -136,7 +139,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if watcher is None:
+            startup = asyncio.create_task(live.startup()) if live else None
             yield
+            if startup:
+                await startup
             return
         watcher.start()
         try:
@@ -154,8 +160,23 @@ def create_app(
             "error": "서비스 등록 오류 · validate-services로 확인하세요.",
         }
     profile = observation.Profile(profile_dir, roster, URL) if readonly and profile_dir else None
+    observed: list[str] = []
+    if deployment.get("operations") and profile and registry_dir:
+        live = operations.Operations(
+            root, registry_dir.parent.parent, roster, deployment["operations"]
+        )
+        live.mount(app)
+        observed = [
+            s["id"] for s in roster["services"] if s["observation"] in ("process", "health")
+        ]
+        for sid in observed:
+            profile.observer._services[sid]["interval"] = 10
     frames = (
-        " ".join(s["url"].rstrip("/") for s in roster["services"] if "embed" in s["capabilities"])
+        " ".join(
+            s["url"].partition("?")[0].rstrip("/")
+            for s in roster["services"]
+            if "embed" in s["capabilities"]
+        )
         or "'none'"
     )
     monitor = profile.observer if profile else Monitor(root, roster["services"])
@@ -205,6 +226,7 @@ def create_app(
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
         if (
             profile
+            and not (live and live.permits(request.method, request.url.path))
             and not profile.permits_control(request.method, request.url.path)
             and (
                 request.method != "GET"
@@ -274,6 +296,12 @@ def create_app(
     @app.get("/api/services")
     async def services(refresh: bool = False) -> dict[str, Any]:
         """No client-provided hosts, ports, paths, commands or process IDs."""
+        if live:
+            active, *_ = await asyncio.gather(
+                live.snapshot(refresh), *(monitor._refresh(sid, refresh) for sid in observed)
+            )
+            assert active is not None
+            return {**roster, "states": {**(await monitor.snapshot()), **active}}
         return {**roster, "states": await monitor.snapshot(refresh=refresh)}
 
     @app.get("/api/services/{service_id}/verify")
@@ -281,6 +309,8 @@ def create_app(
         """Recheck only the registered endpoint before a user opens a window."""
         if service_id not in service_ids:
             raise HTTPException(404)
+        if live and service_id in live.specs:
+            return await live.recheck(service_id)
         return await monitor.recheck(service_id)
 
     @app.get("/api/services/{service_id}/log")
@@ -351,11 +381,16 @@ def create_app(
                 return JSONResponse(exp)
         raise HTTPException(404)
 
+    def locate(item: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+        if live and profile:
+            return operations.verified_source(profile.root, deployment.get("originals", {}), item)
+        return root, item
+
     @app.get("/api/artifacts/{identifier}/dimensions")
     def dimensions(identifier: str) -> JSONResponse:
         catalog.refresh()
         try:
-            return JSONResponse(artifacts.dimensions(root, catalog.items[identifier]))
+            return JSONResponse(artifacts.dimensions(*locate(catalog.items[identifier])))
         except (ValueError, KeyError, OSError, SyntaxError, Image.DecompressionBombError):
             raise HTTPException(404) from None
 
@@ -366,7 +401,7 @@ def create_app(
         if item is None:
             raise HTTPException(404)
         try:
-            result = artifacts.preview(root, item)
+            result = artifacts.preview(*locate(item))
             if isinstance(result, tuple):
                 return Response(result[0], media_type=result[1])
             return JSONResponse(result)

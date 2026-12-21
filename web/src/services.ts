@@ -36,13 +36,15 @@ export type Service = {
   log?: string;
   warning?: string;
   managed_display?: boolean;
-  observation?: 'process' | 'health' | 'display' | 'blocked';
+  operational?: boolean;
+  observation?: 'operational' | 'process' | 'health' | 'display' | 'blocked';
 };
 export type Action = 'start' | 'stop' | 'restart';
 export type State = {
   management?: {
     blocked?: boolean;
     reason?: string;
+    automatic?: boolean;
     owned?: boolean;
     backend?: string;
     policy?: string;
@@ -78,6 +80,9 @@ export type State = {
   jobs?: number;
   history: {at: string; cpu_percent?: number; memory_bytes?: number; latency_ms?: number}[];
   errors: string[];
+  updated_at?: string;
+  engine?: 'ready' | 'unavailable' | 'starting';
+  children?: {role: string; pid: number}[];
   last_message_at?: string;
   last_analysis_at?: string;
   database?: string;
@@ -90,6 +95,7 @@ export type ObservationNote = {
   run?: string;
 };
 export const observationLabels = {
+  operational: '실제 앱',
   process: '프로세스만 확인',
   health: '상태 응답 확인',
   display: '표시 전용 웹',
@@ -189,7 +195,9 @@ export function verifiedUrl(service: Service | undefined, state: State) {
   if (
     !service ||
     service.type !== 'web' ||
-    (service.observation !== undefined && service.observation !== 'display') ||
+    (service.observation !== undefined &&
+      service.observation !== 'display' &&
+      !(service.observation === 'operational' && service.operational)) ||
     !service.capabilities.includes('open') ||
     state.verified !== true ||
     state.process_only ||
@@ -200,7 +208,9 @@ export function verifiedUrl(service: Service | undefined, state: State) {
     typeof state.started_at !== 'number' ||
     !Number.isFinite(state.started_at) ||
     state.started_at <= 0 ||
-    state.status !== 'running' ||
+    (service.operational && !state.management?.owned) ||
+    (state.status !== 'running' &&
+      !(service.operational && ['starting', 'degraded'].includes(state.status))) ||
     state.responding !== true
   )
     return;

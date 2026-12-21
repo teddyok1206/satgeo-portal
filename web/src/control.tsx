@@ -11,6 +11,9 @@ const policyLabels: Record<string, string> = {
   always_on: '상시 실행',
 };
 const eventLabels: Record<string, string> = {
+  ENABLE: '포털 기동 시 자동 시작 켜짐',
+  DISABLE: '자동 시작 꺼짐',
+  ACCEPTED: '실행기 요청 수락',
   STARTING: '시작 요청',
   STOPPING: '정상 종료 요청',
   STOPPED: '종료 확인',
@@ -22,6 +25,7 @@ const eventLabels: Record<string, string> = {
   FAILED: '기동 실패',
   FINISHED: '단일 실행 완료',
 };
+type Command = Action | 'enable' | 'disable';
 type Event = {at: string; event: string};
 
 /** Hold a short-lived local capability in this tab only, never in a URL or storage. */
@@ -41,7 +45,7 @@ export function Controls({
     management?.policy === 'on_demand' &&
     service.capabilities.includes('embed');
   const [message, setMessage] = useState('');
-  const [pending, setPending] = useState<Action>();
+  const [pending, setPending] = useState<Command>();
   const [events, setEvents] = useState<Event[]>();
   const [lines, setLines] = useState<string[]>();
   const [unlocked, setUnlocked] = useState(false);
@@ -49,7 +53,8 @@ export function Controls({
   const session = useRef('');
   const endpoint = '/api/control/' + encodeURIComponent(service.id);
   const refresh = useRef(retry);
-  refresh.current = service.managed_display ? () => check(service) : retry;
+  refresh.current =
+    service.managed_display || service.operational ? () => check(service) : retry;
   function clear() {
     session.current = '';
     if (input.current) input.current.value = '';
@@ -85,27 +90,56 @@ export function Controls({
       setMessage('제어 이력을 확인할 수 없습니다.');
     }
   }
-  async function run(action: Action) {
-    if (!management || pending || failed || !management.actions?.includes(action)) return;
-    const value = session.current || input.current?.value.trim();
-    if (!value) {
+  async function run(action: Command) {
+    if (!management || pending || failed) return;
+    const policy = action === 'enable' || action === 'disable';
+    if (policy ? !service.operational : !management.actions?.includes(action)) return;
+    let value = session.current || input.current?.value.trim();
+    if (!value && !service.operational) {
       setMessage('터미널에서 ./portal control-key 를 실행하고 인증 코드를 입력하세요.');
       input.current?.focus();
       return;
     }
+    const label = {
+      start: '시작',
+      stop: '정상 종료',
+      restart: '재시작',
+      enable: '포털 기동 시 자동 시작 켜기',
+      disable: '자동 시작 끄기',
+    }[action];
     if (
-      service.managed_display &&
+      (service.managed_display || service.operational) &&
       !window.confirm(
         service.title +
           ' · ' +
-          {start: '시작', stop: '정상 종료', restart: '재시작'}[action] +
-          '을 승인하시겠습니까? 이 표시 화면만 영향을 받습니다.',
+          label +
+          '을 승인하시겠습니까?' +
+          (service.operational
+            ? '\n' + (service.warning || '실제 프로그램에 적용됩니다.')
+            : ' 이 표시 화면만 영향을 받습니다.'),
       )
     )
       return;
     setPending(action);
     setMessage('');
     try {
+      if (!value) {
+        setMessage('Mac 확인 창에서 승인해 주세요.');
+        const approval = await fetch('/api/control/authorize', {
+          method: 'POST',
+          headers: {'X-Portal-Consent': 'local'},
+          redirect: 'error',
+          cache: 'no-store',
+        });
+        if (!approval.ok) {
+          setMessage(
+            'Mac 승인을 받지 못했습니다. 터미널의 ./portal control-key 코드도 사용할 수 있습니다.',
+          );
+          return;
+        }
+        value = (await approval.json()).capability as string;
+        setMessage('');
+      }
       const response = await fetch(endpoint + '/' + action, {
         method: 'POST',
         cache: 'no-store',
@@ -135,11 +169,15 @@ export function Controls({
           requestOpen(result.management.generation);
         }
         setMessage(
-          result.status === 'stopped'
-            ? '종료를 확인했습니다.'
-            : result.status === 'starting'
-              ? '준비 상태를 확인하고 있습니다.'
-              : result.error || '요청이 처리됐습니다.',
+          policy
+            ? action === 'enable'
+              ? '다음 포털 기동부터 자동으로 시작합니다.'
+              : '자동 시작을 껐습니다.'
+            : result.status === 'stopped'
+              ? '종료를 확인했습니다.'
+              : result.status === 'starting'
+                ? '준비 상태를 확인하고 있습니다.'
+                : result.error || '요청이 처리됐습니다.',
         );
         if (events) await history();
         if (lines) await healthLog();
@@ -175,14 +213,14 @@ export function Controls({
             제어 잠금
           </button>
         ) : (
-          !!management.actions?.length && (
+          (!!management.actions?.length || service.operational) && (
             <input
               ref={input}
               data-control-key=""
               aria-label="로컬 제어 코드"
               type="password"
               autoComplete="off"
-              placeholder="5분 제어 코드"
+              placeholder={service.operational ? 'Mac 승인 또는 코드' : '5분 제어 코드'}
               maxLength={64}
             />
           )
@@ -207,6 +245,16 @@ export function Controls({
                   : '재시작'}
           </button>
         ))}
+        {service.operational && management.generation && (
+          <button
+            data-automatic={management.automatic ? 'on' : 'off'}
+            disabled={!!pending || failed}
+            aria-pressed={management.automatic}
+            onClick={() => run(management.automatic ? 'disable' : 'enable')}
+          >
+            포털 기동 시 자동 시작 · {management.automatic ? '켬' : '끔'}
+          </button>
+        )}
         <button
           data-control-log=""
           onClick={() => (lines ? setLines(undefined) : healthLog())}
@@ -221,9 +269,12 @@ export function Controls({
           {events ? '이력 닫기' : '실행 이력'}
         </button>
       </div>
-      {!unlocked && !!management.actions?.length && (
+      {!unlocked && (!!management.actions?.length || service.operational) && (
         <small>
-          포털 설치 폴더에서 <code>./portal control-key</code>를 실행한 뒤 코드를 입력하세요.
+          {service.operational
+            ? '원하는 동작을 누른 뒤 Mac에서 승인하세요. 또는 '
+            : '포털 설치 폴더에서 '}
+          <code>./portal control-key</code>로 5분 코드를 발급하세요.
         </small>
       )}
       {management.reason && <p className="hint">{management.reason}</p>}

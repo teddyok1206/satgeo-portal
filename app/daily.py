@@ -28,7 +28,7 @@ def installed() -> bool:
     return LOCK.exists() or (settings.CONFIG / "observation.json").exists()
 
 
-def verify_installation() -> tuple[dict[str, Any], Detached]:
+def verify_installation() -> tuple[dict[str, Any], Detached | None]:
     """Check profile, sources and static files before starting the local viewer.
 
     Raises:
@@ -64,6 +64,10 @@ def verify_installation() -> tuple[dict[str, Any], Detached]:
     control.ORIGIN = api.URL = f"http://127.0.0.1:{port}"
     roster = registry.load(settings.SERVICES)
     profile = observation.Profile(settings.CONFIG, roster, api.URL)
+    if config.get("operations"):
+        if profile.managed_service or config.get("display"):
+            raise ValueError("Conflicting application profiles")
+        return config, None
     if not profile.managed_service or profile.managed_service["id"] != config["display"]:
         raise ValueError("Invalid display designation")
     return config, Detached(settings.ROOT, profile.managed_service, settings.LOCAL)
@@ -97,30 +101,39 @@ def dispatch(operation: str, args: list[str]) -> int | None:
     try:
         if operation == "--help":
             print("일상용 · start / status / stop / restart / doctor / validate-services")
-            print("전용 화면 · display-status / display-stop / control-key")
+            print("제어 인증 · control-key (등록된 앱의 제어는 포털에서 실행)")
             return 0
         if operation == "stop":
             return service.control("stop")
         config, manager = verify_installation()
         if operation in {"display-stop", "display-status"}:
+            if manager is None:
+                print("독립 표시 서버를 사용하지 않는 설치입니다.")
+                return 0
             return _display(manager, operation)
         if operation == "doctor":
             api.create_app()
             print("고정 색인 · 빌드 · 개인 설정 확인", api.URL)
-            return _display(manager, "display-status")
+            return _display(manager, "display-status") if manager else 0
         if operation in {"start", "restart", "status"}:
             if operation == "restart" and service.control("stop"):
                 return 1
             if operation == "status":
-                _display(manager, "display-status")
+                if manager:
+                    _display(manager, "display-status")
                 return service.control("status")
             result = service.control("start")
-            if not result:
+            if not result and manager:
                 _display(manager, "prepare")
             return result
-        if operation == "trust-service" and args in (
-            [config["display"]],
-            [config["display"], "--approve"],
+        if (
+            manager
+            and operation == "trust-service"
+            and args
+            in (
+                [config["display"]],
+                [config["display"], "--approve"],
+            )
         ):
             return None
         if operation in {
@@ -133,7 +146,7 @@ def dispatch(operation: str, args: list[str]) -> int | None:
         }:
             return None
         print(
-            "일상 프로필은 연구 읽기 전용입니다. 발번·변경·재색인·운영 제어가 차단됐습니다.",
+            "일상 프로필은 연구 읽기 전용입니다. 발번·변경·재색인·미등록 제어가 차단됐습니다.",
             file=sys.stderr,
         )
     except (*ERRORS, AttributeError, RuntimeError):
