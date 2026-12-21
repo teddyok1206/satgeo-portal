@@ -128,8 +128,11 @@ export function WorkspaceSource({
             const working =
               v.page === 'compare' ||
               (v.page === 'experiments' &&
-                v.id &&
-                (v.query.has('tab') || !!document.querySelector('dialog[open]')));
+                (v.id || v.query.has('entry')) &&
+                (v.query.has('tab') ||
+                  !!document.querySelector(
+                    'dialog[open], [data-native-panel], .view-panels',
+                  )));
             if (working && stamp) setPending(true);
             else await load();
           }
