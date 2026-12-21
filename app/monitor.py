@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -266,6 +267,7 @@ class Monitor:
     def __init__(self, root: Path, services: list[Record]):
         """Accept the prevalidated observe-only registry, not browser parameters."""
         self.root = root
+        self.describe: Callable[[str, Record], Record] | None = None
         self._services = {s["id"]: deepcopy(s) for s in services}
         self._states: dict[str, Record] = {}
         self._expires: dict[str, float] = {}
@@ -328,6 +330,12 @@ class Monitor:
             # Keep failures of a single platform-specific probe local to its row.
             logging.warning("event=monitor_failed service=%s reason=%s", sid, type(exc).__name__)
             result = dict(status="unknown", verified=False, error="상태 조회 실패")
+        if self.describe:
+            try:
+                result = await asyncio.to_thread(self.describe, sid, result)
+            except Exception as exc:
+                logging.warning("event=management_unavailable reason=%s", type(exc).__name__)
+                result["management"] = {"blocked": True}
         stamp = datetime.now(UTC).isoformat(timespec="seconds")
         result["checked_at"] = stamp
         if "port" in service:

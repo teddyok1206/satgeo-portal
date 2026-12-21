@@ -35,8 +35,26 @@ export type Service = {
   log?: string;
   warning?: string;
 };
+export type Action = 'start' | 'stop' | 'restart';
 export type State = {
-  status: 'running' | 'stopped' | 'starting' | 'degraded' | 'unreachable' | 'unknown';
+  management?: {
+    blocked?: boolean;
+    owned?: boolean;
+    backend?: string;
+    policy?: string;
+    restart?: string;
+    generation?: string;
+    actions?: Action[];
+  };
+  status:
+    | 'running'
+    | 'stopped'
+    | 'starting'
+    | 'stopping'
+    | 'failed'
+    | 'degraded'
+    | 'unreachable'
+    | 'unknown';
   checked_at: string;
   verified: boolean;
   pid?: number;
@@ -75,6 +93,8 @@ export const serviceLabels: Record<State['status'], string> = {
   running: '정상',
   stopped: '중지',
   starting: '시작 중',
+  stopping: '종료 중',
+  failed: '실패',
   degraded: '주의',
   unreachable: '응답 없음',
   unknown: '미확인',
@@ -90,7 +110,8 @@ export function status(state: State) {
 }
 export function matchesFilter(state: State, filter: string) {
   const value = status(state);
-  if (filter === 'attention') return value === 'degraded' || value === 'unreachable';
+  if (filter === 'attention')
+    return value === 'degraded' || value === 'unreachable' || value === 'failed';
   if (filter === 'jobs') return (state.jobs ?? 0) > 0;
   return !filter || value === filter;
 }
@@ -280,4 +301,20 @@ export function shouldPoll(
   hidden: boolean,
 ) {
   return !hidden && (force || !initialized || poll > 0);
+}
+
+export type OpenRequest = {generation: string; expires: number};
+/** Only the explicitly requested run can open, within a short preparation window. */
+export function canOpenRequested(request: OpenRequest | undefined, state: State) {
+  return (
+    !!request?.generation &&
+    request.expires > Date.now() &&
+    state.management?.policy === 'on_demand' &&
+    state.management.owned === true &&
+    state.management.generation === request.generation &&
+    state.status === 'running' &&
+    state.verified &&
+    state.responding === true &&
+    state.embed === 'allowed'
+  );
 }

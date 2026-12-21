@@ -1,4 +1,5 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
+import {Controls} from './control.tsx';
 import {NewTab, LaunchWarning, useWebAccess} from './web-access.tsx';
 import {
   Activity,
@@ -17,6 +18,8 @@ import {intervals, useMonitor} from './monitor.tsx';
 import {
   applicationPath,
   counts,
+  canOpenRequested,
+  type OpenRequest,
   duration,
   matchesFilter,
   serviceFor,
@@ -215,10 +218,14 @@ function AppSignals({app}: {app: Application}) {
   );
 }
 function EmbeddedApp({
+  request,
+  consume,
   app,
   service,
   state,
 }: {
+  request?: OpenRequest;
+  consume: () => void;
   app: Application;
   service?: Service;
   state: State;
@@ -238,6 +245,12 @@ function EmbeddedApp({
   }
   const url = verifiedUrl(service, state);
   const allowed = url && service?.capabilities.includes('embed') && state.embed === 'allowed';
+  useEffect(() => {
+    if (allowed && canOpenRequested(request, state)) {
+      consume();
+      void show();
+    }
+  }, [request, allowed, state.management?.generation]);
   return (
     <>
       <LaunchWarning service={service} />
@@ -340,6 +353,7 @@ function EmbeddedApp({
   );
 }
 function ApplicationDetail({app}: {app: Application}) {
+  const [request, setRequest] = useState<OpenRequest>();
   const {data} = useMonitor();
   const {catalog} = usePortal();
   const service = serviceFor(data, app);
@@ -350,6 +364,8 @@ function ApplicationDetail({app}: {app: Application}) {
       <Head>{app.title}</Head>
       <p>{app.description}</p>
       <EmbeddedApp
+        request={request}
+        consume={() => setRequest(undefined)}
         key={[
           app.id,
           state.pid,
@@ -366,6 +382,14 @@ function ApplicationDetail({app}: {app: Application}) {
         ].join('|')}
         {...{app, service, state}}
       />
+      {service && (
+        <Controls
+          key={service.id}
+          service={service}
+          state={state}
+          requestOpen={(generation) => setRequest({generation, expires: Date.now() + 30000})}
+        />
+      )}
       <AppSignals app={app} />
       <Section href="#/services">관련 서비스</Section>
       <ServiceList items={items} />
@@ -414,7 +438,7 @@ export function Applications() {
     (a) => a.kind === (system ? 'system' : 'simulation'),
   );
   const selected = items.find((a) => a.id === route.id);
-  if (selected) return <ApplicationDetail app={selected} />;
+  if (selected) return <ApplicationDetail key={selected.id} app={selected} />;
   return (
     <>
       <Head actions={<Retry />}>{system ? '시스템' : '시뮬레이션'}</Head>
@@ -551,6 +575,7 @@ function ServiceDetail({service}: {service: Service}) {
         <small>확인 {stamp(state.checked_at)}</small>
       </div>
       <p>{service.description}</p>
+      <Controls key={service.id} service={service} state={state} />
       {app && (
         <a className="button" href={applicationPath(app)}>
           {app.title} 열람
@@ -607,7 +632,12 @@ function ServiceDetail({service}: {service: Service}) {
           ['상태 경로', service.health?.path],
           ['확인 간격', service.interval + '초'],
           ['제한 시간', service.timeout + '초'],
-          ['권한', '상태 조회'],
+          [
+            '권한',
+            state.management && !state.management.blocked
+              ? '조회 및 승인된 제어'
+              : '상태 조회',
+          ],
           ['안내 문서', <code>{service.documentation}</code>],
           [
             '의존 서비스',
@@ -668,6 +698,8 @@ export function Services() {
                 ['unknown', '미확인'],
                 ['stopped', '중지'],
                 ['starting', '시작 중'],
+                ['stopping', '종료 중'],
+                ['failed', '실패'],
                 ['jobs', '실행 작업 있음'],
               ]}
               select={(filter) => (location.hash = link('services', '', {filter}))}
@@ -718,8 +750,8 @@ export function Settings() {
       ))}
       <Section>로컬 범위</Section>
       <p>
-        기존 앱 시작과 종료, 실험 실행, 저장장치 연결, 운영 설정 변경은 각 앱의 관리 영역에서
-        처리합니다.
+        명시적으로 신뢰한 서비스만 로컬 인증 후 시작하거나 종료할 수 있습니다. 실험 실행,
+        저장장치 연결, 운영 설정 변경은 각 앱에서 처리합니다.
       </p>
     </>
   );

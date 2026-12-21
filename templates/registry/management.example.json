@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "service_id": "example-simulation-web",
+  "management_enabled": false,
+  "execution_backend": "detached",
+  "executable": "/opt/example/bin/python3.12",
+  "arguments": ["-I", "server.py", "--host", "127.0.0.1", "--port", "19002"],
+  "environment_variable_references": [],
+  "start_policy": "manual",
+  "stop_policy": "sigterm",
+  "shutdown_seconds": 10,
+  "restart_policy": "never",
+  "permissions": ["start", "stop", "restart"]
+}
