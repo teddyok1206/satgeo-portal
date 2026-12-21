@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} from 'react';
+import {recall, remember as saveOffset} from '../preferences.ts';
 import {type Experiment} from '../model.ts';
 import {useMotion} from './provider.tsx';
 import {entrance} from './presets.ts';
@@ -31,6 +32,8 @@ export function useWorkspaceScroll(
   ref: RefObject<HTMLElement | null>,
   key: string,
   loading: boolean,
+  scope = '',
+  focus = false,
 ) {
   const offsets = useRef(new Map<string, number>());
   useEffect(() => {
@@ -44,11 +47,25 @@ export function useWorkspaceScroll(
     const main = ref.current;
     if (!main || loading) return;
     const memory = offsets.current;
-    const top = memory.get(key) ?? 0;
+    const storageKey = key + (focus ? '#focus' : '');
+    const prior = recall(scope, 'scroll', storageKey);
+    const top =
+      memory.get(storageKey) ??
+      (typeof prior === 'number' && prior > 0
+        ? prior
+        : focus
+          ? (memory.get(key) ?? main.scrollTop)
+          : 0);
+    const store = () => {
+      const y = memory.get(storageKey);
+      if (y !== undefined) saveOffset(scope, 'scroll', storageKey, y);
+    };
+    window.addEventListener('pagehide', store);
+    memory.set(storageKey, top);
     const remember = () => {
       if (!main.isConnected) return;
-      memory.delete(key);
-      memory.set(key, main.scrollTop);
+      memory.delete(storageKey);
+      memory.set(storageKey, main.scrollTop);
       if (memory.size > 80) memory.delete(memory.keys().next().value!);
     };
     main.scrollTop = top;
@@ -69,11 +86,13 @@ export function useWorkspaceScroll(
       main.addEventListener(event, stop);
     return () => {
       stop();
+      window.removeEventListener('pagehide', store);
+      store();
       main.removeEventListener('scroll', remember);
       for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'])
         main.removeEventListener(event, stop);
     };
-  }, [ref, key, loading]);
+  }, [ref, key, loading, scope, focus]);
 }
 
 /** Track additions between complete snapshots, not changes to filters or paging. */

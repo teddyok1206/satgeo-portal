@@ -7,6 +7,7 @@ import {
   bytes,
   canonical,
   change,
+  comparison,
   date,
   display,
   fileLink,
@@ -195,7 +196,6 @@ export function Overview() {
         연구 개요
       </Head>
       <AreaOverview />
-      <Basket />
       {latest.length > 0 && (
         <>
           <Section href={link('outputs', '', {kind: 'figure'})} label="그림 보기">
@@ -418,7 +418,7 @@ function RevisionNotice({revision}: {revision: string}) {
 }
 
 export function Detail({experiment: e}: {experiment?: Experiment}) {
-  const {route, catalog} = usePortal();
+  const {route, catalog, checked} = usePortal();
   if (!e) return <Empty>등록되지 않은 실험입니다.</Empty>;
   const run = selectRun(e, route.query.get('run'));
   if (!run && route.query.get('run'))
@@ -445,31 +445,42 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
   return (
     <>
       <header className="detail-header">
-        <div className="row wrap">
-          <code>{e.experiment_id}</code>
-          <Status value={e.status} />
-          <div className="stretch" />
-          <RunSelect
-            experiment={e}
-            run={run}
-            onChange={(id) =>
-              (location.hash = change(route, {run: id, artifact: undefined, kind: undefined}))
-            }
-          />
+        <div className="row wrap detail-actions">
+          <h1 title={e.title}>
+            {title(e) !== e.experiment_id && (
+              <span className="sr-only">{e.experiment_id} · </span>
+            )}
+            {title(e)}
+          </h1>
+          <span title="실험 상태">
+            <Status value={e.status} />
+          </span>
+          {run && (
+            <label className="row run-switch">
+              <small>실행 상태</small>
+              <RunSelect
+                experiment={e}
+                run={run}
+                onChange={(id) =>
+                  (location.hash = change(route, {
+                    run: id,
+                    artifact: undefined,
+                    kind: undefined,
+                  }))
+                }
+              />
+            </label>
+          )}
           <ComparePick item={{key: e.key, run: run?.run_id}} />
+          {checked.length === 2 && (
+            <a className="button primary" href={comparison(...checked)}>
+              선택 비교
+            </a>
+          )}
           <Viewer url={e.viewer} />
         </div>
-        <h1>{title(e)}</h1>
-        {run && (
-          <div className="row">
-            <small>실행 상태</small>
-            <code>{run.run_id}</code>
-            <Status value={run.status} />
-          </div>
-        )}
         {e.status_note && e.status_note !== e.interpretation && <p>{e.status_note}</p>}
       </header>
-      <Basket />
       <Tabs
         selected={tab}
         items={[

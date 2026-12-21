@@ -1,3 +1,4 @@
+import {moveFocus} from './keys.tsx';
 import {useIndicator} from './motion/hooks.ts';
 import {useMonitor} from './monitor.tsx';
 import {viewerTarget, stateFor} from './services.ts';
@@ -19,6 +20,8 @@ import {
   Image,
   GitCompareArrows,
   X,
+  Command,
+  PanelsTopLeft,
   Waypoints,
   Folder,
   HardDrive,
@@ -59,11 +62,17 @@ export interface Workspace {
   setChecked: (next: Choice[]) => void;
   arrivals?: ReadonlySet<string>;
   lastExperiment?: string;
+  recent?: string[];
+  toggleFocus?: () => void;
+  resetPanels?: () => void;
+  showKeys?: () => void;
   updateQuery?: (hash: string) => void;
 }
 export const Context = createContext<Workspace | null>(null);
 export const usePortal = () => useContext(Context)!;
 export const icons: Record<string, LucideIcon> = {
+  page: PanelsTopLeft,
+  command: Command,
   project: Folder,
   experiment: FlaskConical,
   report: FileText,
@@ -406,8 +415,17 @@ export function Modal({
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current!;
+    const previous = document.activeElement;
     el.showModal();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        !previous.closest('[inert]')
+      )
+        previous.focus({preventScroll: true});
+    };
   }, []);
   return (
     <dialog
@@ -427,11 +445,33 @@ export function Modal({
 export function Tabs({items, selected}: {items: [string, string][]; selected: string}) {
   const {route} = usePortal();
   const indicator = useIndicator(selected);
+  useEffect(() => {
+    const row = indicator.current;
+    const active = row?.querySelector<HTMLElement>('[aria-current=page]');
+    if (
+      row &&
+      active &&
+      (active.offsetLeft < row.scrollLeft ||
+        active.offsetLeft + active.offsetWidth > row.scrollLeft + row.clientWidth)
+    )
+      row.scrollLeft = active.offsetLeft - 12;
+  }, [indicator, selected]);
   return (
-    <nav ref={indicator} className="tabs experiment-tabs" aria-label="실험 섹션">
+    <nav
+      ref={indicator}
+      onKeyDown={(e) => moveFocus(e, 'a')}
+      className="tabs experiment-tabs"
+      aria-label="실험 섹션"
+    >
       {items.map(([id, label]) => (
         <a
-          href={change(route, {tab: id, artifact: undefined, kind: undefined})}
+          href={change(route, {
+            tab: id,
+            artifact: undefined,
+            kind: undefined,
+            view: undefined,
+            state: undefined,
+          })}
           key={id}
           aria-current={selected === id ? 'page' : undefined}
         >

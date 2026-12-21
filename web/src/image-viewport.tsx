@@ -152,6 +152,13 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
         role="group"
         aria-label={file.title + ' 확대 및 이동'}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey)
+            return;
+          if (event.key === '0') {
+            event.preventDefault();
+            emit({type: 'viewport', value: initial.viewport, fit: true});
+            return;
+          }
           const dx =
             (event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0) * 0.1;
           const dy = (event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0) * 0.1;

@@ -1,5 +1,7 @@
 import {useLayoutEffect, useEffect, useRef, useState, type ReactNode} from 'react';
-import {Star, X} from 'lucide-react';
+import {OpenPicker} from './palette.tsx';
+import {moveFocus} from './keys.tsx';
+import {Star, X, ListFilter} from 'lucide-react';
 import {
   link,
   route,
@@ -293,13 +295,15 @@ export function TabsBar({
   starred: boolean;
   catalog: Catalog;
 }) {
+  const [picking, setPicking] = useState(false);
+  const [overflow, setOverflow] = useState(false);
   const [tabs, setTabs] = useLinks(scope, 'open');
   useEffect(() => {
     if (!current) return;
     setTabs((old) => {
       const match = old.findIndex((h) => route(h).id === current.key);
       if (match !== -1) return old.map((h, i) => (i === match ? hash : h));
-      return [...old.slice(-9), hash];
+      return [...old.slice(-23), hash];
     });
   }, [current, hash, setTabs]);
   const keys = new Set(catalog.experiments.map((e) => e.key));
@@ -339,7 +343,14 @@ export function TabsBar({
       if (left < row.scrollLeft) row.scrollLeft = left;
       else if (end > row.scrollLeft + row.clientWidth) row.scrollLeft = end - row.clientWidth;
     }
-    reveal();
+    function resize() {
+      if (!row?.clientWidth) return;
+      setOverflow(row.scrollWidth > row.clientWidth + 1);
+      reveal();
+    }
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(row);
+    resize();
     for (const el of items) {
       const id = el.dataset.tabId!;
       const before = previous.get(id);
@@ -350,6 +361,7 @@ export function TabsBar({
       else if (before && delta && previous.size === positions.size)
         play(el, shiftTab(delta), motion);
     }
+    return () => resizeObserver.disconnect();
   }, [signature, current?.key, motion]);
   function move(id: string, by: number) {
     if (closing.current.size) return;
@@ -377,73 +389,99 @@ export function TabsBar({
   }
   if (!valid.length || !current) return null;
   return (
-    <nav ref={strip} className="open-tabs row" aria-label="열린 실험">
-      {valid.map((h) => {
-        const item = route(h),
-          active = item.id === current.key;
-        return (
-          <div
-            className="row"
-            key={item.id}
-            data-tab-id={item.id}
-            data-selected={active}
-            draggable
-            onDragStart={(event) => {
-              dragging.current = {id: item.id, over: item.id};
-              event.dataTransfer.effectAllowed = 'move';
-              event.dataTransfer.setData('text/plain', item.id);
-            }}
-            onDragOver={(event) => {
-              const drag = dragging.current;
-              if (!drag) return;
-              event.preventDefault();
-              if (drag.over === item.id || item.id === drag.id) return;
-              drag.over = item.id;
-              const ids = tabs.map((t) => route(t).id);
-              move(drag.id, ids.indexOf(item.id) - ids.indexOf(drag.id));
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              dragging.current = null;
-            }}
-            onDragEnd={() => {
-              dragging.current = null;
-            }}
-            onKeyDown={(e) => {
-              if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-                e.preventDefault();
-                move(item.id, e.key === 'ArrowLeft' ? -1 : 1);
-              }
-            }}
-          >
-            <a
-              href={h}
-              draggable={false}
-              title={item.id + ' · ⌥ ← / → 순서 변경'}
-              aria-current={active ? 'page' : undefined}
-            >
-              {item.id.split('/').at(-1)}
-              {item.query.get('run') && ' · ' + item.query.get('run')}
-            </a>
-            <button
-              className="quiet"
-              aria-label={item.id + ' 닫기'}
-              onClick={(e) => close(e.currentTarget.parentElement!, item.id)}
-            >
-              <X />
-            </button>
-          </div>
-        );
-      })}
-      <button
-        className="quiet"
-        title="즐겨찾기"
-        aria-label="즐겨찾기"
-        aria-pressed={starred}
-        onClick={toggle}
+    <div className="tab-shelf">
+      <nav
+        ref={strip}
+        onKeyDown={(e) => moveFocus(e, '[data-tab-id] a')}
+        className="open-tabs row"
+        aria-label="열린 실험"
       >
-        <Star fill={starred ? 'currentColor' : 'none'} />
-      </button>
-    </nav>
+        {valid.map((h) => {
+          const item = route(h),
+            active = item.id === current.key;
+          return (
+            <div
+              className="row"
+              key={item.id}
+              data-tab-id={item.id}
+              data-selected={active}
+              draggable
+              onDragStart={(event) => {
+                dragging.current = {id: item.id, over: item.id};
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', item.id);
+              }}
+              onDragOver={(event) => {
+                const drag = dragging.current;
+                if (!drag) return;
+                event.preventDefault();
+                if (drag.over === item.id || item.id === drag.id) return;
+                drag.over = item.id;
+                const ids = tabs.map((t) => route(t).id);
+                move(drag.id, ids.indexOf(item.id) - ids.indexOf(drag.id));
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                dragging.current = null;
+              }}
+              onDragEnd={() => {
+                dragging.current = null;
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey) return;
+                if (e.key === 'Delete') {
+                  e.preventDefault();
+                  close(e.currentTarget, item.id);
+                }
+                if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                  e.preventDefault();
+                  move(item.id, e.key === 'ArrowLeft' ? -1 : 1);
+                }
+              }}
+            >
+              <a
+                href={h}
+                draggable={false}
+                title={item.id + ' · 방향키로 이동 · ⌥ ← / → 순서 변경 · Delete 닫기'}
+                aria-current={active ? 'page' : undefined}
+              >
+                {item.id.split('/').at(-1)}
+                {item.query.get('run') && ' · ' + item.query.get('run')}
+              </a>
+              <button
+                className="quiet"
+                aria-label={item.id + ' 닫기'}
+                onClick={(e) => close(e.currentTarget.parentElement!, item.id)}
+              >
+                <X />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          className="quiet"
+          title="즐겨찾기"
+          aria-label="즐겨찾기"
+          aria-pressed={starred}
+          onClick={toggle}
+        >
+          <Star fill={starred ? 'currentColor' : 'none'} />
+        </button>
+      </nav>
+      {(valid.length > 1 || overflow) && (
+        <button
+          className="open-switch quiet"
+          aria-label="열린 실험 검색"
+          title="열린 실험 검색"
+          aria-haspopup="dialog"
+          aria-expanded={picking}
+          onClick={() => setPicking(true)}
+        >
+          <ListFilter />
+          {valid.length}
+        </button>
+      )}
+      {picking && <OpenPicker links={valid} close={() => setPicking(false)} />}
+    </div>
   );
 }
