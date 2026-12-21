@@ -38,10 +38,10 @@ def inspect(directory: Path) -> tuple[Record, dict[str, bytes]]:
     return dict(id=manifest["id"], version=manifest["version"], sha256=digest), files
 
 
-def entries() -> Record:
+def entries(config: Path | None = None) -> Record:
     """Preserve legacy path declarations without trusting unpinned source."""
     try:
-        data = contract.read_record(settings.CONFIG, "modules.json")
+        data = contract.read_record(config or settings.CONFIG, "modules.json")
     except FileNotFoundError:
         return {"schema_version": 2, "modules": [], "pending": []}
     if set(data) == {"modules"} and isinstance(data["modules"], list):
@@ -69,9 +69,9 @@ def entries() -> Record:
     return data
 
 
-def installed(row: Record) -> Path:
+def installed(row: Record, config: Path | None = None) -> Path:
     """Resolve and verify a local immutable copy without running it."""
-    path = settings.CONFIG.parent / "modules" / row["sha256"] / row["id"]
+    path = (config or settings.CONFIG).parent / "modules" / row["sha256"] / row["id"]
     if inspect(path)[0] != {key: row[key] for key in ("id", "version", "sha256")}:
         raise ValueError("Module pin mismatch")
     return path

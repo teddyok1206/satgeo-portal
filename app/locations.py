@@ -36,6 +36,47 @@ def mounted(name: str) -> str:
         return "unknown"
 
 
+def read_devices(config: Path) -> list[Record]:
+    """Parse the full mapping without looking up any volumes or data files."""
+    try:
+        data = contract.read_record(config, "storage.yaml")
+        if (
+            set(data) != {"schema_version", "devices"}
+            or type(data["schema_version"]) is not int
+            or data["schema_version"] != 1
+            or not isinstance(data["devices"], list)
+            or safe.clean(data) != data
+        ):
+            raise ValueError
+        used = set()
+        for item in data["devices"]:
+            identifier = item["id"]
+            if (
+                set(item) - {"id", "title", "volume_name", "locations"}
+                or identifier in used
+                or not re.fullmatch("[a-z][a-z0-9-]{0,62}", identifier)
+            ):
+                raise ValueError
+            used.add(identifier)
+            if "title" in item and not isinstance(item["title"], str):
+                raise ValueError
+            if "volume_name" in item and not re.fullmatch(
+                "[a-zA-Z0-9_-]{1,80}", item["volume_name"]
+            ):
+                raise ValueError
+            if not isinstance(item.get("locations", []), list):
+                raise ValueError
+            for location in item.get("locations", []):
+                if set(location) != {"project_id", "dataset_id", "path"} or not all(
+                    isinstance(s, str) for s in location.values()
+                ):
+                    raise ValueError
+                safe.parts(location["path"])
+        return data["devices"]
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("잘못된 장치 또는 위치 설정") from exc
+
+
 def attach(
     root: Path, storage: list[Record], experiments: list[Record], stamp: str, issues: list[str]
 ) -> None:
@@ -64,28 +105,11 @@ def attach(
     if root != settings.ROOT or not settings.PRIVATE:
         return
     try:
-        data = contract.read_record(settings.CONFIG, "storage.yaml")
-        if (
-            set(data) != {"schema_version", "devices"}
-            or type(data["schema_version"]) is not int
-            or data["schema_version"] != 1
-            or not isinstance(data["devices"], list)
-            or safe.clean(data) != data
-        ):
-            raise ValueError
         # Apply a malformed location file as a unit, without half-built device rows.
         updated = [dict(s, entries=list(s["entries"]), missing=list(s["missing"])) for s in storage]
         by_id = {s["id"]: s for s in updated}
-        used = set()
-        for item in data["devices"]:
+        for item in read_devices(settings.CONFIG):
             identifier = item["id"]
-            if (
-                set(item) - {"id", "title", "volume_name", "locations"}
-                or identifier in used
-                or not re.fullmatch("[a-z][a-z0-9-]{0,62}", identifier)
-            ):
-                raise ValueError
-            used.add(identifier)
             device = by_id.get(identifier)
             if device is None:
                 if not isinstance(item["title"], str):
@@ -103,15 +127,10 @@ def attach(
                 updated.append(device)
             if "volume_name" in item:
                 volume = item["volume_name"]
-                if not device.get("external") or not re.fullmatch("[a-zA-Z0-9_-]{1,80}", volume):
+                if not device.get("external"):
                     raise ValueError
                 device.update(status=mounted(volume), checked_at=stamp)
             for location in item.get("locations", []):
-                if set(location) != {"project_id", "dataset_id", "path"} or not all(
-                    isinstance(s, str) for s in location.values()
-                ):
-                    raise ValueError
-                safe.parts(location["path"])
                 if (location["project_id"], location["dataset_id"]) not in dataset_ids:
                     device["missing"].append("미등록 입력 · " + location["dataset_id"])
                     continue
