@@ -134,7 +134,7 @@ dialog.app-window::backdrop {
     background: var(--border);
   }
   .capacity[data-fill]::after {
-    background: var(--accent);
+    background: var(--meter);
     transform: scaleX(var(--fill));
     transform-origin: left;
     transition: transform var(--motion-medium) var(--ease-out);

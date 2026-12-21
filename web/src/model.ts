@@ -74,6 +74,7 @@ export type GraphNode = {
 };
 export type Edge = {source: string; target: string; type: string};
 export type Storage = {
+  medium?: string;
   checked_at?: string;
   evidence?: string;
   external?: boolean;
@@ -203,6 +204,29 @@ export function bytes(n?: number) {
     ' ' +
     ['B', 'KB', 'MB', 'GB', 'TB', 'PB'][power]
   );
+}
+export function usage(device: Pick<Storage, 'total' | 'available'>) {
+  const {total, available} = device;
+  if (
+    total == null ||
+    available == null ||
+    !Number.isSafeInteger(total) ||
+    !Number.isSafeInteger(available) ||
+    total <= 0 ||
+    available < 0 ||
+    available > total
+  )
+    return;
+  const used = total - available;
+  const fraction = used / total;
+  return {used, total, available, fraction, percent: (fraction * 100).toFixed(1) + '%'};
+}
+export function capacitySource(d: Storage) {
+  if (d.status === 'future' || d.evidence === 'planned') return '계획 장치';
+  if (d.evidence === 'historical') return '과거 조사';
+  if (d.evidence === 'registry') return '등록 정보';
+  if (d.evidence === 'index') return '색인 당시';
+  return '기준 미확인';
 }
 export function date(iso?: string, time = false) {
   if (!iso) return '—';

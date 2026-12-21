@@ -2,6 +2,8 @@ import {useState} from 'react';
 import {ArrowUpRight, Folder, Network, Search} from 'lucide-react';
 import {
   bytes,
+  capacitySource,
+  usage,
   change,
   date,
   display,
@@ -11,6 +13,7 @@ import {
   tree,
   type Tree,
 } from './model.ts';
+import {useInstrument} from './readout.tsx';
 import {useIndicator} from './motion/hooks.ts';
 import {
   Capacity,
@@ -71,10 +74,40 @@ export function StoragePage() {
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(300);
   const project = route.query.get('project') || '';
-  const device =
-    catalog.storage.find((d) => d.id === route.query.get('device')) || catalog.storage[0];
+  const device = route.query.has('device')
+    ? catalog.storage.find((d) => d.id === route.query.get('device'))
+    : catalog.storage[0];
   const indicator = useIndicator(device?.id || '');
-  if (!device) return <Empty>등록된 저장소가 없습니다.</Empty>;
+  const data = device && usage(device);
+  const connections = (key: 'project_id' | 'dataset_id') => [
+    ...new Set(device?.entries.map((e) => e[key]).filter(Boolean)),
+  ];
+  useInstrument(
+    device
+      ? {
+          title: device.title,
+          status: [device.title, display(statuses, device.status)],
+          values: [
+            ['용량 기준', capacitySource(device)],
+            ['사용량', data ? bytes(data.used) + ' · ' + data.percent : '미확인'],
+            ['프로젝트', connections('project_id').join(', ') || '등록 없음'],
+            ['데이터셋', connections('dataset_id').join(', ') || '등록 없음'],
+            [
+              '의존성',
+              device.missing.length
+                ? device.missing.length + '건 확인 필요'
+                : '기록된 누락 없음',
+            ],
+          ],
+        }
+      : undefined,
+  );
+  if (!device)
+    return (
+      <Empty>
+        등록된 저장소를 찾을 수 없습니다. <a href="#/storage">장치 목록</a>
+      </Empty>
+    );
   const rows = device.entries.filter(
     (item) =>
       (!project || item.project_id === project) &&
@@ -125,21 +158,28 @@ export function StoragePage() {
       </nav>
       <div className="row wrap device-head" data-connection={device.status} key={device.id}>
         <h2>{device.title}</h2>
+        {device.medium && <small>{device.medium}</small>}
         <Status value={device.status} />
       </div>
-      <p className="subtle">{device.source}</p>
+      <p className="subtle" data-evidence={device.evidence}>
+        {capacitySource(device)} · {device.source}
+      </p>
       <Capacity key={device.id + '-usage'} device={device} />
       <Facts
         rows={[
-          ['전체 용량', bytes(device.total)],
-          ['여유 공간', bytes(device.available)],
           [
-            '연결 확인',
-            device.checked_at ? date(device.checked_at, true) : '실시간 조회 안 함',
+            '정보 기준',
+            device.indexed_at ? (
+              <time title={device.indexed_at}>{date(device.indexed_at, true)}</time>
+            ) : undefined,
           ],
           [
-            device.evidence === 'historical' ? '과거 조사 기준' : '정보 기준',
-            device.indexed_at ? date(device.indexed_at, true) : '미확인',
+            '연결 확인',
+            device.status === 'future' ? undefined : device.checked_at ? (
+              <time title={device.checked_at}>{date(device.checked_at, true)}</time>
+            ) : (
+              '실시간 조회 안 함'
+            ),
           ],
         ]}
       />
@@ -149,6 +189,7 @@ export function StoragePage() {
           <Search />
           <input
             type="search"
+            aria-label="등록 경로 검색"
             placeholder="등록 경로 검색"
             value={search}
             onChange={(e) => setSearch(e.target.value)}

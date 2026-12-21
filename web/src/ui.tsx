@@ -36,6 +36,8 @@ import {
 } from 'lucide-react';
 import {
   bytes,
+  usage,
+  capacitySource,
   change,
   choose,
   comparison,
@@ -345,25 +347,31 @@ export function Relations({id, limit = 10}: {id: string; limit?: number}) {
   );
 }
 export function Capacity({device}: {device: Storage}) {
-  const {total, available} = device;
-  if (!total || available == null) return <span className="subtle">용량 미확인</span>;
+  const values = usage(device);
+  if (!values)
+    return (
+      <span className="subtle">
+        {device.status === 'future' ? '용량 미정' : '용량 미확인'}
+      </span>
+    );
+  const {used, total, available, percent, fraction} = values;
   return (
-    <div
-      className="capacity"
-      data-fill=""
-      style={
-        {'--fill': Math.max(0, Math.min(1, (total - available) / total))} as CSSProperties
-      }
-    >
+    <div className="capacity" data-fill="" style={{'--fill': fraction} as CSSProperties}>
       <meter
         min="0"
         max={total}
-        value={total - available}
-        title={bytes(total - available) + ' 사용'}
+        value={used}
+        aria-valuetext={bytes(used) + ' 사용 · ' + percent}
+        title={used.toLocaleString('en') + ' B 사용'}
         aria-label={device.title + ' 사용량'}
       />
-      <span>
-        {bytes(available)} 여유 / {bytes(total)}
+      <span className="capacity-used" title={used.toLocaleString('en') + ' B'}>
+        {bytes(used)} 사용 · {percent}
+      </span>
+      <span
+        title={available.toLocaleString('en') + ' B / ' + total.toLocaleString('en') + ' B'}
+      >
+        {bytes(available)} 여유 / 전체 {bytes(total)}
       </span>
     </div>
   );
@@ -392,9 +400,10 @@ export function DeviceList({all = false}: {all?: boolean}) {
             <Status value={d.status} />
           </div>
           {!all && <Capacity device={d} />}
-          <span className="subtle">
-            {d.indexed_at ? date(d.indexed_at) + ' · ' : ''}
-            {d.source}
+          <span className="subtle" title={d.source}>
+            {d.medium && d.medium + ' · '}
+            {capacitySource(d)}
+            {d.indexed_at ? ' · ' + date(d.indexed_at) : ''}
           </span>
         </a>
       ))}
