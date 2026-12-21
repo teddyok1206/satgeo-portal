@@ -220,6 +220,27 @@ export function files(e: Experiment) {
   );
 }
 export type FileRef = ReturnType<typeof files>[number];
+/** Resolve the same logical owner in the results list and the inspector. */
+export function browserFiles(exp: Experiment, run: Run | undefined, query: URLSearchParams) {
+  const id = query.get('artifact');
+  const kind = query.get('kind');
+  const entries = (run ? [run, exp] : [exp]).flatMap((owner) => {
+    const scope = 'run_id' in owner ? owner.run_id : undefined;
+    return owner.artifacts
+      .filter((file) => !kind || file.kind === kind)
+      .map((file) => ({file, scope, key: JSON.stringify([scope, file.id])}));
+  });
+  const common = query.get('scope') === 'common' || !query.has('run');
+  const owner = common ? undefined : run?.run_id;
+  let index = id
+    ? entries.findIndex((item) => item.file.id === id && item.scope === owner)
+    : 0;
+  // Old links may specify a run as a list filter only.
+  if (index < 0 && !query.has('scope'))
+    index = entries.findIndex((item) => item.file.id === id);
+  return {entries, index, selected: entries[index]};
+}
+
 export function fileLink(ref: FileRef) {
   return link('experiments', ref.exp.key, {
     tab: 'results',

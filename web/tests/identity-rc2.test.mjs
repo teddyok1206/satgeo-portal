@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  browserFiles,
   comparisonImages,
   isResolvedNode,
   provenance,
@@ -106,3 +107,19 @@ for (const kind of ['figure', 'table']) {
     },
   );
 }
+
+test('results and inspector distinguish owners of one file and reject lost scoped links', () => {
+  const common = {id: 'same', kind: 'text', title: 'report'};
+  const run = {run_id: 'r02', artifacts: [{...common, title: 'copy'}]};
+  const exp = {artifacts: [common], runs: [run]};
+  const resolve = (query) =>
+    browserFiles(exp, run, new URLSearchParams('artifact=same&' + query));
+  const {entries, selected} = resolve('');
+  assert.notEqual(entries[0].key, entries[1].key);
+  assert.equal(selected.file, common);
+  assert.equal(resolve('run=r02').selected.scope, 'r02');
+  assert.equal(resolve('run=r02&scope=common').selected.file, common);
+  run.artifacts = [];
+  assert.equal(resolve('run=r02&scope=run').selected, undefined);
+  assert.equal(resolve('run=r02').selected.file, common);
+});

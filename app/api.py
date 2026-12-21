@@ -113,7 +113,19 @@ def create_app(
         root, cache or (index.CACHE if root == index.ROOT else index.cache_path(root, "isolated"))
     )
     profile_dir = registry_dir.parent if registry_dir else None
-    readonly = profile_dir is not None and (profile_dir / "observation.json").exists()
+    installed = (index.PORTAL / ".local/daily.json").exists()
+    readonly = profile_dir is not None and (profile_dir / "observation.json").is_file()
+    if installed:
+        from app import daily
+
+        if (
+            not readonly
+            or registry_dir != registry.DIRECTORY
+            or root != index.ROOT
+            or catalog.cache != index.CACHE
+        ):
+            raise ValueError("Daily snapshot and private registry required")
+        daily.verify_installation()
     if readonly:
         catalog.require_cache = True
         catalog.refresh()

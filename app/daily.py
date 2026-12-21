@@ -28,7 +28,7 @@ def installed() -> bool:
     return LOCK.exists() or (settings.CONFIG / "observation.json").exists()
 
 
-def _verify() -> tuple[dict[str, Any], Detached]:
+def verify_installation() -> tuple[dict[str, Any], Detached]:
     """Check profile, sources and static files before starting the local viewer.
 
     Raises:
@@ -43,6 +43,8 @@ def _verify() -> tuple[dict[str, Any], Detached]:
     ):
         raise ValueError("Invalid snapshot root")
     for name, digest in config["files"].items():
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError("Local installation files only")
         path = settings.PORTAL.joinpath(*Path(name).parts)
         if (
             not path.is_relative_to(settings.PORTAL)
@@ -51,6 +53,8 @@ def _verify() -> tuple[dict[str, Any], Detached]:
             or hashlib.sha256(path.read_bytes()).hexdigest() != digest
         ):
             raise ValueError("Unverified local snapshot")
+    if set((settings.CONFIG / "services").iterdir()) != {settings.CONFIG / "services/observe.yaml"}:
+        raise ValueError("Unexpected registry entry")
     if index.CACHE.name != config["catalog"] or not index.CACHE.is_file():
         raise ValueError("Missing snapshot")
     port = config["port"]
@@ -91,14 +95,17 @@ def _display(manager: Detached, operation: str) -> int:
 def dispatch(operation: str, args: list[str]) -> int | None:
     """Block producer commands and unrelated service policies at the daily CLI boundary."""
     try:
+        if operation == "--help":
+            print("일상용 · start / status / stop / restart / doctor / validate-services")
+            print("전용 화면 · display-status / display-stop / control-key")
+            return 0
         if operation == "stop":
             return service.control("stop")
-        config, manager = _verify()
+        config, manager = verify_installation()
         if operation in {"display-stop", "display-status"}:
             return _display(manager, operation)
         if operation == "doctor":
-            health = api.create_app()
-            del health
+            api.create_app()
             print("고정 색인 · 빌드 · 개인 설정 확인", api.URL)
             return _display(manager, "display-status")
         if operation in {"start", "restart", "status"}:

@@ -11,7 +11,18 @@ import {
   ZoomOut,
   FileQuestion,
 } from 'lucide-react';
-import {bytes, change, date, display, includesAll, kinds, type Artifact} from './model.ts';
+import {
+  browserFiles,
+  type Experiment,
+  type Run,
+  bytes,
+  change,
+  date,
+  display,
+  includesAll,
+  kinds,
+  type Artifact,
+} from './model.ts';
 import {Empty, Facts, Glyph, Modal, usePortal} from './ui.tsx';
 
 const api = (id: string) => '/api/artifacts/' + encodeURIComponent(id);
@@ -329,17 +340,19 @@ export function Preview({file}: {file: Artifact}) {
     </div>
   );
 }
-export function Browser({all, runIds}: {all: Artifact[]; runIds: Set<string>}) {
+export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
   const {route} = usePortal();
   const filter = route.query.get('kind') || '';
-  const files = all.filter((a) => !filter || a.kind === filter);
+  const all = [...(run?.artifacts || []), ...exp.artifacts];
+  const {entries: files, index, selected} = browserFiles(exp, run, route.query);
   const id = route.query.get('artifact');
-  const index = Math.max(
-    0,
-    files.findIndex((f) => f.id === id),
-  );
-  const file = files[index];
-  const jump = (f: Artifact) => change(route, {artifact: f.id});
+  const file = selected?.file;
+  const jump = (item: typeof selected) =>
+    change(route, {
+      artifact: item.file.id,
+      run: item.scope || route.query.get('run') || undefined,
+      scope: item.scope ? 'run' : 'common',
+    });
   const types = [...new Set(all.map((a) => a.kind))];
   if ((id && file?.id !== id) || (filter && !file))
     return (
@@ -368,13 +381,13 @@ export function Browser({all, runIds}: {all: Artifact[]; runIds: Set<string>}) {
         </select>
         <select
           className="stretch"
-          value={file.id}
+          value={index}
           aria-label="결과 파일"
-          onChange={(e) => (location.hash = change(route, {artifact: e.target.value}))}
+          onChange={(e) => (location.hash = jump(files[Number(e.target.value)]))}
         >
-          {files.map((f) => (
-            <option key={f.id} value={f.id}>
-              {runIds.has(f.id) ? '실행' : '공통'} · {f.title}
+          {files.map(({file: f, scope, key}, i) => (
+            <option key={key} value={i}>
+              {scope ? '실행' : '공통'} · {f.title}
             </option>
           ))}
         </select>
@@ -400,16 +413,16 @@ export function Browser({all, runIds}: {all: Artifact[]; runIds: Set<string>}) {
       </div>
       <Preview key={file.id} file={file} />
       <div className="file-list">
-        {files.map((f) => (
+        {files.map(({file: f, scope, key}, i) => (
           <a
             className="row"
-            href={jump(f)}
-            key={f.id}
-            aria-current={f.id === file.id ? 'page' : undefined}
+            href={jump(files[i])}
+            key={key}
+            aria-current={i === index ? 'page' : undefined}
           >
             <Glyph kind={f.kind} />
             <span className="clip">{f.title}</span>
-            <small>{runIds.has(f.id) ? '실행' : '공통'}</small>
+            <small>{scope ? '실행' : '공통'}</small>
             <code className="clip">{f.path.split('/').at(-1)}</code>
           </a>
         ))}

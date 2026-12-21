@@ -27,3 +27,14 @@
 `verify`는 현재 설치의 빌드와 버전 대조다. 실제 배포 복원성 시험은 기존 PORTAL이 없는 별도 머신 또는 일회용 CI에서 `restore`부터 수행한다. 잠금에 기록된 패키지를 배포처에서 받을 수 있어야 한다. pip 목록은 버전을 고정하며 개별 wheel 해시까지 보관하지 않는다.
 
 내보내기 전에 전용 환경에 연구별 패키지가 없는지 확인한다. 개인 채널 주소, 인증정보 또는 로컬 경로가 들어간 잠금 파일은 커밋하지 않는다. 변경 차이를 검토하고 `make check`로 예제와 웹 빌드를 함께 확인한다.
+
+## 추가 정적 검사
+
+런타임 잠금과 분리된 `requirements-dev.txt`는 PORTAL Python 3.12 위에 만든 임시 가상환경에서만 사용한다. 설치 루트에서 다음과 같이 검사한다.
+
+```bash
+CHECK=$(mktemp -d)
+"$(conda info --base)/envs/PORTAL/bin/python" -I -m venv --system-site-packages "$CHECK"
+"$CHECK/bin/python" -m pip install --only-binary=:all: -r environment/requirements-dev.txt
+"$CHECK/bin/mypy" --ignore-missing-imports app main.py
+```

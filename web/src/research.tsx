@@ -606,9 +606,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
             )}
         </>
       )}
-      {tab === 'results' && (
-        <Browser all={data.artifacts} runIds={new Set(run?.artifacts.map((f) => f.id))} />
-      )}
+      {tab === 'results' && <Browser exp={e} run={run} />}
       {tab === 'metrics' && (
         <>
           {run && (

@@ -86,3 +86,19 @@ def test_display_requires_independent_owner(tmp_path: Path) -> None:
     (tmp_path / "observation.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="Display process"):
         observation.Profile(tmp_path.resolve(), roster, api.URL)
+
+
+def test_missing_profile_cannot_activate_discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost observation file must never downgrade a frozen install to a writer."""
+    root = tmp_path.resolve()
+    (root / ".local").mkdir()
+    (root / ".local/daily.json").write_text("{}")
+    monkeypatch.setattr("app.index.PORTAL", root)
+    with (
+        patch("app.discovery.Watcher", side_effect=AssertionError),
+        patch("app.control.mount", side_effect=AssertionError),
+        pytest.raises(ValueError, match="Daily snapshot"),
+    ):
+        api.create_app(root, root / "cache.json", root / ".local/config/services")

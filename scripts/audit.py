@@ -29,7 +29,7 @@ PATHS = (
     r"docs/[a-z0-9-]+\.md",
     r"config/[a-z-]+\.example\.yaml",
     r"views/default\.yaml",
-    r"environment/(?:README.md|environment.yml|environment-osx-arm64.txt|requirements-pip.txt)",
+    r"environment/(?:README.md|environment.yml|environment-osx-arm64.txt|requirements-pip.txt|requirements-dev.txt)",
     r"schemas/[a-z-]+\.schema\.json",
     r"templates/(?:full|run|minimal|module|registry)/(?:runs/r01/)?[a-zA-Z0-9_.-]+",
     r"demo/projects/demo/publications\.yaml",

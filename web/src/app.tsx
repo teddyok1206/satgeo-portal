@@ -31,6 +31,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
+  browserFiles,
   bytes,
   date,
   display,
@@ -253,17 +254,9 @@ function inspectorResult(exp: Experiment, query: URLSearchParams) {
   const file = query.get('artifact');
   if (!file && query.get('tab') !== 'results') return {data, run};
 
-  // Match the first visible file when the browser has only a type filter.
-  const kind = query.get('kind');
-  const selected = data.artifacts.find(
-    (a) => (!file || a.id === file) && (!kind || a.kind === kind),
-  );
-  if (!selected) return {data: exp};
-  const common = exp.artifacts.find((a) => a.id === selected.id);
-  if (common && ((!requestedRun && file) || !run?.artifacts.includes(selected))) {
-    return {data: exp, selected: common};
-  }
-  return {data, run, selected};
+  const {selected} = browserFiles(exp, run, query);
+  if (!selected?.scope) return {data: exp, selected: selected?.file};
+  return {data, run, selected: selected.file};
 }
 
 function Details({project, exp}: {project?: Project; exp?: Experiment}) {
