@@ -98,8 +98,15 @@ def _check_values(value: Any, depth: int = 0) -> None:
 
 def read_record(folder: Path, name: str) -> Record:
     """Read an exact manifest name, suppressing parser excerpts in diagnostics."""
+    return parse_record(safe.read_bytes(folder, name, MAX_BYTES), name)
+
+
+def parse_record(payload: bytes, name: str) -> Record:
+    """Apply the same content limits to staged bytes and existing declarations."""
     try:
-        raw = safe.read_bytes(folder, name, MAX_BYTES).decode("utf-8-sig")
+        if len(payload) > MAX_BYTES:
+            raise ValueError("Document too large")
+        raw = payload.decode("utf-8-sig")
         if name.endswith(".json"):
             data = json.loads(raw, object_pairs_hook=_unique)
         else:
@@ -110,6 +117,41 @@ def read_record(folder: Path, name: str) -> Record:
         return data
     except (ValueError, TypeError, OverflowError, RecursionError, yaml.YAMLError) as exc:
         raise ValueError(f"{name} 형식 또는 크기를 확인하세요.") from exc
+
+
+def same_values(left: Any, right: Any) -> bool:
+    """Compare JSON-like trees without merging integers, booleans or signed zeros."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            same_values(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            same_values(a, b) for a, b in zip(left, right, strict=True)
+        )
+    if isinstance(left, float):
+        return left.hex() == right.hex()
+    return left == right
+
+
+def encode_record(record: Record, name: str) -> bytes:
+    """Reject lossy writes and invalid final documents before staging a change."""
+    try:
+        text = yaml.safe_dump(record, allow_unicode=True, sort_keys=False)
+        # YAML folds literal next-line characters. Force escaped Unicode when needed.
+        if "\x85" in text:
+            text = yaml.safe_dump(record, allow_unicode=False, sort_keys=False)
+        payload = text.encode("utf-8")
+    except (yaml.YAMLError, UnicodeError, RecursionError) as exc:
+        raise ValueError("선언을 안전하게 직렬화할 수 없습니다.") from exc
+    decoded = parse_record(payload, name)
+    if not same_values(record, decoded):
+        raise ValueError("선언을 다시 읽으면 값 또는 자료형이 바뀝니다.")
+    if name in {"experiment.yaml", "run.yaml"}:
+        check_schema(decoded, run=name == "run.yaml")
+    return payload
 
 
 def check_schema(record: Record, *, run: bool) -> None:
@@ -159,6 +201,8 @@ def _read_result(
     seen = set()
     artifact_ids = set()
     available = []
+    missing_ids = []
+    missing_paths = []
     for artifact in record.get("artifacts", []):
         path = artifact["path"]
         if "artifact_id" in artifact:
@@ -198,10 +242,20 @@ def _read_result(
             if unavailable is None:
                 raise
             unavailable.append(path)
+            missing_paths.append(path)
+            if "artifact_id" in artifact:
+                missing_ids.append(artifact["artifact_id"])
             continue
         if not size:
             raise ValueError("빈 파일은 결과로 등록할 수 없습니다.")
         available.append(artifact)
+    # Derived diagnostics must not come from producer-supplied extension fields.
+    record.pop("missing_artifact_ids", None)
+    record.pop("missing_artifact_paths", None)
+    if missing_paths:
+        record["missing_artifact_paths"] = missing_paths
+    if missing_ids:
+        record["missing_artifact_ids"] = missing_ids
     if len(available) != len(seen):
         record["artifacts"] = available
         if record["status"] == "completed":

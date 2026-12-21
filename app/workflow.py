@@ -10,9 +10,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
-
-from app import contract, producer, safe
+from app import contract, producer, reservations, safe
 
 STATES = contract.VALIDATOR.schema["properties"]["status"]["enum"]
 KINDS = contract.VALIDATOR.schema["$defs"]["artifact"]["properties"]["kind"]["enum"]
@@ -58,30 +56,8 @@ def _init(path: Path, title: str, series: bool) -> str:
     return path.name
 
 
-def _candidate(fd: int, folder: Path, series: str) -> str:
-    """Respect both declared identifiers and legacy ID_description names."""
-    match = re.compile(re.escape(series) + r"-([0-9]+)(?:_|$)", re.I)
-    highest = 0
-    with os.scandir(fd) as entries:
-        for entry in entries:
-            if not contract.visible(entry.name):
-                continue
-            names = [entry.name]
-            if entry.is_dir(follow_symlinks=False):
-                try:
-                    data = contract.read_record(folder / entry.name, "experiment.yaml")
-                except FileNotFoundError:
-                    pass
-                else:
-                    names.append(str(data.get("experiment_id", "")))
-            for name in names:
-                if result := match.match(name):
-                    highest = max(highest, int(result[1]))
-    return f"{series}-{highest + 1:03d}"
-
-
 def _allocate(project: Path, args: argparse.Namespace) -> str:
-    """Allocate and publish under one directory lock. next-id never reserves."""
+    """Publish only after a durable claim. next-id never reserves."""
     identifier = _project_id(project)
     series = args.series_id
     if (
@@ -92,32 +68,24 @@ def _allocate(project: Path, args: argparse.Namespace) -> str:
         raise ValueError("시리즈 ID 오류")
     folder = project / "experiments"
     if args.operation == "next-id":
-        with safe.directory(project):
-            try:
-                with safe.directory(folder) as fd:
-                    fcntl.flock(fd, fcntl.LOCK_SH)
-                    return _candidate(fd, folder, series)
-            except FileNotFoundError:
-                return f"{series}-001"
+        return reservations.select(project, series)
     if (
         not PROJECT.fullmatch(args.slug)
         or len(args.slug) > 64
         or safe.redact(args.slug) != args.slug
     ):
         raise ValueError("설명은 64자 이내의 kebab-case를 사용하세요.")
+    data = dict(
+        schema_version="1.0",
+        project_id=identifier,
+        series_id=series,
+        title=args.title,
+        created_at=_time(),
+        status="planned",
+    )
+    reserved = reservations.select(project, series, record=data)
+    target = reserved + "_" + args.slug
     with producer._locked_parent(folder) as fd:
-        reserved = _candidate(fd, folder, series)
-        data = dict(
-            schema_version="1.0",
-            experiment_id=reserved,
-            project_id=identifier,
-            series_id=series,
-            title=args.title,
-            created_at=_time(),
-            status="planned",
-        )
-        contract.check_schema(data, run=False)
-        target = reserved + "_" + args.slug
         producer._publish(fd, target, "experiment.yaml", data)
     return target
 
@@ -129,14 +97,15 @@ def _revision(fd: int, name: str) -> tuple[int, int, int, int]:
     return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, stat.S_IMODE(info.st_mode)
 
 
-def _update(data: contract.Record, args: argparse.Namespace) -> None:
+def _update(data: contract.Record, args: argparse.Namespace) -> contract.Record:
     """Apply only the named change to an editable declaration."""
+    fields: contract.Record = {"updated_at": _time()}
     action = args.operation
     if data["status"] in {"completed", "failed", "cancelled", "archived"}:
         if data["status"] == "archived" or action != "set-status" or args.status != "archived":
             raise ValueError("확정된 기록입니다. 재실행에는 새 실행 ID를 사용하세요.")
     if action == "set-status" and args.status == "archived":
-        data["archived_status"] = data["status"]
+        fields["archived_status"] = data["status"]
     if action == "add-artifact":
         artifact = {"path": args.relative}
         for key in ("kind", "title", "artifact_id"):
@@ -144,11 +113,11 @@ def _update(data: contract.Record, args: argparse.Namespace) -> None:
                 artifact[key] = value
         if safe.clean(artifact) != artifact:
             raise ValueError("결과 설명 또는 ID를 확인하세요.")
-        data.setdefault("artifacts", []).append(artifact)
+        fields["artifacts"] = [*data.get("artifacts", []), artifact]
     elif action == "add-dataset":
         if safe.redact(args.identifier) != args.identifier:
             raise ValueError("입력 데이터 ID를 확인하세요.")
-        data.setdefault("datasets", []).append(args.identifier)
+        fields["datasets"] = [*data.get("datasets", []), args.identifier]
     elif action == "attach-files":
         if not args.config and not args.metrics:
             raise ValueError("--config 또는 --metrics가 필요합니다.")
@@ -159,12 +128,12 @@ def _update(data: contract.Record, args: argparse.Namespace) -> None:
             if selected:
                 if field in data:
                     raise ValueError("이미 등록된 참조입니다.")
-                data[field] = name
+                fields[field] = name
     elif action == "set-status":
         if args.expected and args.expected != data["status"]:
             raise ValueError("기록의 현재 상태가 예상과 다릅니다.")
-        data["status"] = args.status
-    data["updated_at"] = _time()
+        fields["status"] = args.status
+    return {**data, **fields}
 
 
 def _edit(folder: Path, args: argparse.Namespace) -> str:
@@ -181,19 +150,18 @@ def _edit(folder: Path, args: argparse.Namespace) -> str:
         revision = _revision(fd, name)
         data = contract.read_record(folder, name)
         contract.check_schema(data, run=run)
-        _update(data, args)
+        data = _update(data, args)
         result = contract.load_experiment(experiment, proposed=(folder, data))
+        reservations.verify(experiment.parent.parent, result)
         if run and folder.name not in {r["run_id"] for r in result["runs"]}:
             raise ValueError("실행 ID를 확인하세요.")
         # Serialize only after validating all references, including sibling runs.
-        text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
-        if len(text.encode()) > contract.MAX_BYTES:
-            raise ValueError("선언 파일 크기를 확인하세요.")
+        payload = contract.encode_record(data, name)
         temporary = ".portal-" + uuid.uuid4().hex
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
         try:
-            with os.fdopen(output, "w", encoding="utf-8") as stream:
-                stream.write(text)
+            with os.fdopen(output, "wb") as stream:
+                stream.write(payload)
                 os.fchmod(output, revision[-1] & 0o777)
                 stream.flush()
                 os.fsync(output)

@@ -12,9 +12,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
-
-from app import contract, safe
+from app import contract, reservations, safe
 
 
 def _rename_exclusive(parent: int, stage: str, target: str) -> None:
@@ -32,29 +30,31 @@ def _rename_exclusive(parent: int, stage: str, target: str) -> None:
 
 
 def _publish(parent: int, target: str, name: str, record: contract.Record) -> None:
-    """Stage exactly one fresh file. A failed publish never touches the target."""
+    """Publish validated bytes without exposing a partially initialized folder."""
+    files = {name: contract.encode_record(record, name)}
+    if name == "project.yaml":
+        ledger = reservations.initial(record["project_id"])
+        files[reservations.NAME] = reservations.encode(record["project_id"], ledger)
     stage = ".portal-" + uuid.uuid4().hex
     os.mkdir(stage, mode=0o700, dir_fd=parent)
     fd = os.open(stage, safe.DIRECTORY, dir_fd=parent)
-    created = False
-    published = False
+    created = []
     try:
-        file_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
-        created = True
-        with os.fdopen(file_fd, "w", encoding="utf-8") as stream:
-            yaml.safe_dump(record, stream, allow_unicode=True, sort_keys=False)
-            stream.flush()
-            os.fsync(stream.fileno())
+        for filename, payload in files.items():
+            file_fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+            created.append(filename)
+            with os.fdopen(file_fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
         _rename_exclusive(parent, stage, target)
-        published = True
+    except BaseException:
+        for filename in created:
+            os.unlink(filename, dir_fd=fd)
+        os.rmdir(stage, dir_fd=parent)
+        raise
     finally:
-        try:
-            if not published:
-                if created:
-                    os.unlink(name, dir_fd=fd)
-                os.rmdir(stage, dir_fd=parent)
-        finally:
-            os.close(fd)
+        os.close(fd)
 
 
 @contextlib.contextmanager
@@ -111,6 +111,7 @@ def _validate(path: Path) -> None:
     if requested and requested not in {run["run_id"] for run in data["runs"]}:
         raise ValueError("지정한 실행 ID가 없습니다.")
     if path.parent.name == "experiments":
+        reservations.verify(path.parent.parent, data)
         with safe.directory(path.parent) as fd:
             _check_id(fd, path, data["experiment_id"], validating=True)
     print(f"OK  {data['project_id']}/{data['experiment_id']}  ·  runs {len(data['runs'])}")
@@ -129,6 +130,7 @@ def _create(path: Path, args: argparse.Namespace) -> None:
         if args.run_id is not None and args.run_id != path.name:
             raise ValueError("run_id와 대상 폴더명이 다릅니다.")
         data = contract.load_experiment(experiment)
+        reservations.verify(experiment.parent.parent, data)
         if data["status"] == "archived":
             raise ValueError("보관한 실험에는 실행을 추가할 수 없습니다.")
         record.update(experiment_id=data["experiment_id"], run_id=path.name)
@@ -149,12 +151,15 @@ def _create(path: Path, args: argparse.Namespace) -> None:
         )
     record.update(status="planned", created_at=datetime.now(UTC).isoformat(timespec="seconds"))
     contract.check_schema(record, run=run)
+    if not run:
+        with contextlib.suppress(FileNotFoundError), safe.directory(path.parent) as parent:
+            _check_id(parent, path, args.experiment_id)
+            if any(name.casefold() == path.name.casefold() for name in os.listdir(parent)):
+                raise ValueError("이미 사용 중인 폴더명입니다.")
+        reservations.select(path.parent.parent, args.series_id, record=record)
     with _locked_parent(path.parent) as fd:
-        if run:
-            if any(name.casefold() == path.name.casefold() for name in os.listdir(fd)):
-                raise ValueError("이미 사용하는 실행 ID입니다.")
-        else:
-            _check_id(fd, path, args.experiment_id)
+        if any(name.casefold() == path.name.casefold() for name in os.listdir(fd)):
+            raise ValueError("이미 사용 중인 폴더명입니다.")
         name = "run.yaml" if run else "experiment.yaml"
         _publish(fd, path.name, name, record)
     print(f"생성 완료  {path.name}/{name}  ·  planned")
