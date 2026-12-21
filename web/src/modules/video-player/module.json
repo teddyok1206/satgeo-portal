@@ -1,0 +1,32 @@
+{
+  "id": "video-player",
+  "name": "Video Player",
+  "description": "동일 그룹 영상의 재생 위치와 탐색 시각 공유",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {
+    "file": ["metadata"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "originMs": {
+        "type": "integer",
+        "minimum": -8640000000000000,
+        "maximum": 8640000000000000
+      }
+    }
+  },
+  "defaults": {
+    "originMs": 0
+  },
+  "interactions": ["time"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

@@ -348,3 +348,25 @@ def test_local_module_registration_filters_unrelated_fields(
     pin = extensions.inspect(module)[0]["sha256"]
     extensions.change("module-register", str(module), pin)
     assert views.registry()[module.name] == {**manifest, "digest": pin}
+
+
+def test_default_tab_inheritance_reset_and_removed_target(root: Path) -> None:
+    """A removed target must not break navigation to the other tabs."""
+    default = root / "portal/views/default.yaml"
+    default.write_text(default.read_text() + "default_tab: main\n")
+    project = root / PROJECT["path"]
+    _write(project / "view.yaml", {"id": "plot", "title": "Plot", "panels": [IMAGE]})
+    series = project / "series/LAB/view.yaml"
+    series.parent.mkdir(parents=True)
+    series.write_text("schema_version: 1\ndefault_tab: plot\n")
+    result = _resolve(root)
+    assert result["default_tab"] == "plot" and result["default_origin"].endswith(
+        "series/LAB/view.yaml"
+    )
+    exp = root / EXPERIMENT["path"]
+    _write(exp / "view.yaml", {"id": "plot", "remove": True})
+    broken = _resolve(root)
+    assert "default_tab" not in broken and "plot" in broken["issues"][0]
+    _write(exp / "runs/r01/view.yaml", reset=True)
+    restored = _resolve(root, RUN)
+    assert restored["default_tab"] == "main" and not restored["issues"]

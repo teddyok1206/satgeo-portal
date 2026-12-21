@@ -1,0 +1,36 @@
+{
+  "id": "scientific-plot",
+  "name": "Scientific Plot",
+  "description": "다중 시리즈의 선, 산점도, 동일 구간 빈도 탐색",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {
+    "file": ["text", "metadata"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "mode": {
+        "enum": ["line", "scatter", "histogram"]
+      },
+      "bins": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    }
+  },
+  "defaults": {
+    "mode": "line",
+    "bins": 12
+  },
+  "interactions": ["selection", "time"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

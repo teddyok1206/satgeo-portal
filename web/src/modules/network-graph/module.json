@@ -1,0 +1,30 @@
+{
+  "id": "network-graph",
+  "name": "Network Graph",
+  "description": "결과에 포함된 명시적 노드 위치와 관계 선택",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {
+    "file": ["text", "metadata"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "labels": {
+        "type": "boolean"
+      }
+    }
+  },
+  "defaults": {
+    "labels": true
+  },
+  "interactions": ["viewport", "selection"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

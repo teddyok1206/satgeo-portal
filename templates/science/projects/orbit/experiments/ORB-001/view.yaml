@@ -1,0 +1,38 @@
+schema_version: 1
+default_tab: map
+tabs:
+  - id: map
+    title: 관측과 항적
+    position: 0
+    layout: two-column
+    panels:
+      - id: scene
+        module: raster-map
+        inputs: {file: "artifact://scene"}
+        config: {at: 1, title: 촬영 시각 · AIS와 탐지점}
+        sync_group: pass
+      - id: trajectory
+        module: scientific-plot
+        inputs: {file: "artifact://samples"}
+        config: {title: 관측 시계열}
+        sync_group: pass
+  - id: signals
+    title: 수치와 연결
+    layout: two-column
+    panels:
+      - id: network
+        module: network-graph
+        inputs: {file: "artifact://links"}
+        sync_group: objects
+      - id: measurements
+        module: scientific-plot
+        inputs: {file: "artifact://samples"}
+        config: {mode: scatter, bins: 4}
+        sync_group: objects
+  - id: optics
+    title: PSF 비교
+    panels:
+      - id: kernels
+        module: psf-comparison
+        inputs: {file: "artifact://response"}
+        config: {min: 0, max: 1}

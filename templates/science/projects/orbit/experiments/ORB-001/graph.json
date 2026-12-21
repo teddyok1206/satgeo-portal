@@ -1,0 +1,9 @@
+{
+  "version":1,
+  "nodes":[
+    {"id":"a","label":"선박 A","x":0.15,"y":0.23, "color":"#65d6ba"},
+    {"id":"b","label":"선박 B","x":0.19,"y":0.83},
+    {"id":"c","label":"점 C","x":0.78,"y":0.41, "color":"#f7c575"}
+  ],
+  "edges":[{"id":"ac","source":"a","target":"c","label":"합성 후보","attributes":{"거리 (m)":2.5}}]
+}

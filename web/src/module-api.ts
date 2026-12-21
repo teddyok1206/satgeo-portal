@@ -23,6 +23,8 @@ export interface ViewTab extends Origin {
   panels: Panel[];
 }
 export interface ResolvedView {
+  default_tab?: string;
+  default_origin?: string;
   schema_version: 1;
   tabs: ViewTab[];
   sources: {scope: string; path: string; sha256: string}[];
@@ -54,11 +56,13 @@ export interface Viewport {
   y: number;
 }
 export type Interaction =
+  | {type: 'time'; value: number}
   | {type: 'viewport'; value: Viewport; fit?: true}
   | {type: 'hover' | 'selection'; value: string | null};
 export interface InteractionState {
   /** Optional intent shared by a sync group only for explicit fit commands. */
   fit?: boolean;
+  time?: number;
   viewport: Viewport;
   hover: string | null;
   selection: string | null;
@@ -102,6 +106,7 @@ export function updateInteraction(
   {key, event}: {key: string; event: Interaction},
 ): Events {
   const previous = groups.get(key) || initial;
+  if (event.type === 'time' && !Number.isFinite(event.value)) return groups;
   if (event.type !== 'viewport') {
     if (previous[event.type] === event.value) return groups;
     return new Map(groups).set(key, {...previous, [event.type]: event.value});

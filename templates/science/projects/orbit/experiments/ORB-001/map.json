@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "crs": "EPSG:4326",
+  "bbox": [10, -4, 18, 0],
+  "width": 640, "height": 320,
+  "layers": [
+    {"id": "area", "label": "관측 영역", "color": "#8b95bf", "features": [
+      {"id":"box", "label":"가상 영역", "type":"Polygon", "coordinates":[[11,-3.6],[17,-3.6],[17,-0.4],[11,-0.4]]},
+      {"id":"axis", "label":"가상 축", "type":"LineString", "coordinates":[[11,-2],[17,-2]]}
+    ]},
+    {"id":"ship", "label":"합성 AIS", "color":"#65d6ba", "features":[
+      {"id":"a", "label":"선박 A", "type":"Track", "attributes":{"분류":"합성"}, "coordinates":[[11,-3],[13,-2.5],[15,-2],[17,-1]], "times":[1704067200000,1704067200500,1704067201000,1704067201500]},
+      {"id":"b", "label":"선박 B", "type":"Track", "coordinates":[[11,-1],[13,-1],[15,-1.5],[17,-2.5]], "times":[1704067200000,1704067200500,1704067201000,1704067201500]}
+    ]},
+    {"id":"detections", "label":"합성 탐지", "color":"#f7c575", "features":[
+      {"id":"c", "label":"점 C", "type":"Point","coordinates":[[14,-2.4]]}
+    ]}
+  ]
+}

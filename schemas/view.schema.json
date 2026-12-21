@@ -6,11 +6,13 @@
   "required": ["schema_version"],
   "anyOf": [
     {"required": ["tabs"]},
+    {"required": ["default_tab"]},
     {"required": ["reset"], "properties": {"reset": {"const": true}}}
   ],
   "properties": {
     "schema_version": {"type": "integer", "const": 1},
     "reset": {"type": "boolean"},
+    "default_tab": {"$ref": "#/$defs/id"},
     "tabs": {"type": "array", "items": {"$ref": "#/$defs/tab"}, "maxItems": 32}
   },
   "$defs": {

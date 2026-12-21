@@ -1,0 +1,7 @@
+schema_version: "1.0"
+experiment_id: ORB-001
+run_id: r01
+status: completed
+parameters: {window: 3}
+metrics:
+  distance: {value: 3.5, unit: m, condition: synthetic-twelve, direction: min}

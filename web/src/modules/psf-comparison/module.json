@@ -1,0 +1,31 @@
+{
+  "id": "psf-comparison",
+  "name": "PSF Comparison",
+  "description": "같은 격자의 수치 행렬을 공통 선형 범위로 비교하고 PNG 저장",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {
+    "file": ["text", "metadata"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "min": {
+        "type": "number"
+      },
+      "max": {
+        "type": "number"
+      }
+    }
+  },
+  "defaults": {},
+  "interactions": [],
+  "dependencies": [],
+  "error_handling": "panel"
+}

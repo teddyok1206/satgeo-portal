@@ -1,0 +1,100 @@
+.science {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.science video,
+.science canvas,
+.science svg.science-map,
+.science svg.science-plot {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.science video {
+  max-height: 68vh;
+}
+.science details > summary {
+  font-size: var(--label-size);
+  color: var(--soft);
+  cursor: pointer;
+}
+.science-map {
+  background: var(--canvas);
+  touch-action: none;
+  cursor: grab;
+}
+.science-map:active {
+  cursor: grabbing;
+}
+.science-map img,
+.science-plane canvas {
+  image-rendering: pixelated;
+}
+.science-map [data-feature],
+.science-plot circle {
+  cursor: pointer;
+}
+.science-plot text {
+  font: 12px var(--mono);
+  fill: var(--soft);
+}
+.science .science-readout,
+.science .science-time output {
+  font: var(--label-size) var(--mono);
+  color: var(--soft);
+}
+.science-time {
+  display: grid;
+  gap: var(--space-2);
+}
+.science .science-layer {
+  padding: var(--space-1) 0;
+}
+.science input[type='range'] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.science-layer input[type='range'] {
+  flex: 2;
+}
+.science-layer span {
+  flex: 2;
+}
+.science-layer output {
+  width: 4ch;
+  font-size: var(--label-size);
+}
+.science-layer button {
+  padding: var(--space-1);
+}
+.science-planes {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.science-plane {
+  position: relative;
+  background: var(--accent);
+  margin: var(--space-1) 0;
+  cursor: crosshair;
+}
+.science-plane span {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--caution);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px black;
+  pointer-events: none;
+}
+.science-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--raised);
+  font-size: var(--label-size);
+}

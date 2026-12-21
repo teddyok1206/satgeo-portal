@@ -289,6 +289,13 @@ def _apply(tabs: list[Record], defaults: list[Record], layer: Record, label: str
     return _merge(defaults if layer.get("reset") else tabs, layer.get("tabs", []), label, tabs=True)
 
 
+def _preferred(current: Record, default: Record, layer: Record, label: str) -> Record:
+    """Merge the opening tab independently from its position in the dashboard."""
+    if "default_tab" in layer:
+        return dict(default_tab=layer["default_tab"], default_origin=label)
+    return default if layer.get("reset") else current
+
+
 def _declarations(root: Path, project: str) -> dict[str, Record]:
     """Read only metadata for this project, never an adapter, result or asset.
 
@@ -384,6 +391,8 @@ def validate_overlay(
                 run = {"run_id": parts[5]}
     tabs: list[Record] = []
     defaults: list[Record] = []
+    preferred: Record = {}
+    portal_preference: Record = {}
     for scope, base, name in _layers(
         study, project, exp, run, PORTAL / "views", overlay_dir=overlays
     ):
@@ -403,8 +412,12 @@ def validate_overlay(
                 f"View 상속 미확인 · {scope} · {', '.join(ids[:8]) or '탭'} · "
                 "상위 선언과 --root를 확인하세요. 적용 보류."
             ) from exc
+        preferred = _preferred(preferred, portal_preference, layer, name)
         if scope == "portal":
             defaults = tabs
+            portal_preference = preferred
+    if preferred and preferred["default_tab"] not in {t["id"] for t in tabs}:
+        raise ViewIssue(f"기본 탭 {preferred['default_tab']} 없음")
     for tab in tabs:
         for panel in tab["panels"]:
             try:
@@ -500,6 +513,8 @@ def resolve(
     tabs: list[Record] = []
     defaults: list[Record] = []
     sources, issues = [], []
+    preferred: Record = {}
+    portal_preference: Record = {}
     for scope, base, path in _layers(root, project, exp, run, views):
         prefix = (
             "portal/views/"
@@ -513,8 +528,10 @@ def resolve(
             raw = safe.read_bytes(base, path, LIMIT)
             layer = _parse(raw)
             tabs = _apply(tabs, defaults, layer, label)
+            preferred = _preferred(preferred, portal_preference, layer, label)
             if scope == "portal":
                 defaults = deepcopy(tabs)
+                portal_preference = preferred
             sources.append(dict(scope=scope, path=label, sha256=hashlib.sha256(raw).hexdigest()))
         except FileNotFoundError:
             if scope == "portal":
@@ -532,4 +549,9 @@ def resolve(
             name = panel["module"]
             if name in modules:
                 versions[name] = modules[name]["version"]
-    return dict(schema_version=1, tabs=tabs, versions=versions, sources=sources, issues=issues)
+    if preferred and preferred["default_tab"] not in {t["id"] for t in tabs}:
+        issues.append(f"{preferred['default_origin']} · 기본 탭 {preferred['default_tab']} 없음")
+        preferred = {}
+    return dict(
+        schema_version=1, tabs=tabs, versions=versions, sources=sources, issues=issues, **preferred
+    )

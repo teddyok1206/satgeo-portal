@@ -1,0 +1,62 @@
+{
+  "id": "raster-map",
+  "name": "Raster Map",
+  "description": "정합된 경위도 영상과 벡터, 선박 기록의 시각별 탐색",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {
+    "file": ["text", "metadata"]
+  },
+  "optional_inputs": {
+    "raster": ["image"],
+    "overlay": ["image"]
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "zoom": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 16
+      },
+      "centerX": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "centerY": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "at": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 11999
+      },
+      "overlayOpacity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "legend": {
+        "type": "boolean"
+      }
+    }
+  },
+  "defaults": {
+    "zoom": 1,
+    "centerX": 0.5,
+    "centerY": 0.5,
+    "overlayOpacity": 50,
+    "legend": true
+  },
+  "interactions": ["viewport", "selection", "time"],
+  "dependencies": [],
+  "error_handling": "panel"
+}
