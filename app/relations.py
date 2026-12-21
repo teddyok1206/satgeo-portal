@@ -34,6 +34,14 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
             project_id=project["id"],
             path=project["path"],
         )
+        for series_record in project.get("series", []):
+            key = node(
+                "series",
+                project["id"] + "/" + series_record["id"],
+                series_record["title"],
+                project_id=project["id"],
+            )
+            link(key, "project:" + project["id"], "included_in")
     for system in systems:
         key = node("system", system, system, path="systems/" + system)
         if systems[system]:
@@ -43,11 +51,24 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
         context = dict(project_id=project, experiment_key=key)
         exp = node("experiment", key, e["experiment_id"], path=e["path"], **context)
         link(exp, "project:" + project, "included_in")
+        if series := e.get("series_id"):
+            series_key = node("series", project + "/" + series, series, project_id=project)
+            link(exp, series_key, "included_in")
+            link(series_key, "project:" + project, "included_in")
         for result in [e, *e["runs"]]:
             owner = exp
             if "run_id" in result:
                 owner = node("run", key + "/" + result["run_id"], result["run_id"], **context)
                 link(owner, exp, "included_in")
+            if result.get("configuration") or result.get("parameters"):
+                settings_node = node(
+                    "configuration",
+                    owner,
+                    "Configuration · " + result.get("run_id", e["experiment_id"]),
+                    **({"run_id": result["run_id"]} if "run_id" in result else {}),
+                    **context,
+                )
+                link(owner, settings_node, "uses")
             for parent in result.get("parent_experiments", []):
                 link(owner, "experiment:" + project + "/" + parent, "derived_from")
             for name in result.get("datasets", []):
@@ -89,6 +110,8 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
             for file in result["artifacts"]:
                 if file["kind"] not in {
                     "figure",
+                    "table",
+                    "technical_report",
                     "manuscript",
                     "presentation",
                     "poster",
@@ -96,19 +119,26 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
                     "report",
                 }:
                     continue
+                if file["kind"] == "table" and not file.get("artifact_id"):
+                    continue
                 item = node(
                     file["kind"],
                     key + "/" + file["id"],
                     file["title"],
                     path=file["path"],
                     artifact_id=file["id"],
+                    **({"run_id": result["run_id"]} if "run_id" in result else {}),
                     **context,
                 )
-                link(item, owner, "generated_by" if file["kind"] == "figure" else "derived_from")
+                link(
+                    item,
+                    owner,
+                    "generated_by" if file["kind"] in {"figure", "table"} else "derived_from",
+                )
     return {
         "nodes": list(nodes.values()),
         "edges": [
-            dict(source=a, target=b, type=t)
+            dict(source=a, target=b, type=t, evidence="catalog")
             for a, b, t in sorted(links)
             if a in nodes and b in nodes
         ],

@@ -32,6 +32,7 @@ PATHS = (
     r"environment/(?:README.md|environment.yml|environment-osx-arm64.txt|requirements-pip.txt)",
     r"schemas/[a-z-]+\.schema\.json",
     r"templates/(?:full|run|minimal|module|registry)/(?:runs/r01/)?[a-zA-Z0-9_.-]+",
+    r"demo/projects/demo/publications\.yaml",
     r"demo/projects/demo/(?:experiments/DEMO-[0-9]+_curve/(?:runs/r[0-9]+/)?[a-z.]+|series/DEMO/view.yaml)",
     r"web/(?:package(?:-lock)?\.json|tsconfig\.json|\.gitignore|\.prettierignore)",
     r"web/(?:scripts|src|tests)/(?:modules/[a-z0-9-]+/)?[a-z0-9.-]+\.(?:ts|tsx|mjs|svg|json|css|html)",

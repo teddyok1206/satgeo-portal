@@ -1,0 +1,21 @@
+schema_version: 1
+publications:
+  - id: example-paper
+    title: 합성 표본의 오차 분석
+    kind: manuscript
+    funded_projects: [sample-grant]
+    sources:
+      - experiment_id: DEMO-002
+        run_id: r02
+        artifact_id: curve
+        figure: Figure 1
+        basis: 실행에서 생성한 파형과 원본 표본 비교
+        view_version: review-v01
+        module_versions: {image-viewer: "1.0.0"}
+      - experiment_id: DEMO-001
+  - id: example-talk
+    kind: presentation
+    title: 모의 자료 재현 워크숍
+    conference: demo-meeting
+    sources:
+      - {experiment_id: DEMO-002, run_id: r02, artifact_id: curve, figure: Slide 4}

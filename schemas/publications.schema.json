@@ -1,0 +1,35 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "type":"object","additionalProperties":false,
+  "required":["schema_version","publications"],
+  "properties":{
+    "schema_version":{"const":1},
+    "publications":{"type":"array","maxItems":1024,"items":{"$ref":"#/$defs/publication"}}
+  },
+  "$defs":{
+    "id":{"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"},
+    "text":{"type":"string","minLength":1,"maxLength":500},
+    "publication":{
+      "type":"object","additionalProperties":false,"required":["id","kind","title","sources"],
+      "properties":{
+        "id":{"$ref":"#/$defs/id"},
+        "kind":{"enum":["manuscript","presentation","poster","submission","report","technical_report"]},
+        "title":{"$ref":"#/$defs/text"},
+        "funded_projects":{"type":"array","items":{"$ref":"#/$defs/id"},"uniqueItems":true},
+        "conference":{"$ref":"#/$defs/id"},
+        "sources":{"type":"array","minItems":1,"maxItems":512,"uniqueItems":true,"items":{"$ref":"#/$defs/source"}}
+      }
+    },
+    "source":{
+      "type":"object","additionalProperties":false,"required":["experiment_id"],
+      "properties":{
+        "experiment_id":{"$ref":"#/$defs/id"},"project_id":{"$ref":"#/$defs/id"},
+        "run_id":{"$ref":"#/$defs/id"},"artifact_id":{"$ref":"#/$defs/id"},
+        "figure":{"$ref":"#/$defs/text"},"basis":{"$ref":"#/$defs/text"},
+        "view_version":{"$ref":"#/$defs/text"},
+        "module_versions":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/text"}}
+      },
+      "dependentRequired":{"figure":["artifact_id"]}
+    }
+  }
+}
