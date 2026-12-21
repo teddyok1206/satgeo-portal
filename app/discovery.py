@@ -52,7 +52,7 @@ def _stat(fd: int, name: str) -> Stamp:
 
 def _assets(parent: int, paths: Iterable[str]) -> tuple[Stamp, ...]:
     """Open a shared parent once for each consecutive group of declared outputs."""
-    stamps = []
+    stamps: list[Stamp] = []
     for directory, group in groupby(paths, key=lambda path: path.rpartition("/")[0]):
         names = tuple(group)
         try:
@@ -126,7 +126,7 @@ def _project(sample: Sample, root: Path, name: str, *, overlay: bool = False) ->
     """Visit project and series metadata and immediate experiment folders only."""
     prefix = "projects/" + name
     directory = root / prefix
-    views = [_fixed(directory, ("view.yaml",))]
+    views: list[tuple[object, ...]] = [_fixed(directory, ("view.yaml",))]
     for series in adapters.folders(directory / "series"):
         views.append((series, _fixed(directory / "series" / series, ("series.yaml", "view.yaml"))))
     if overlay:
@@ -144,9 +144,9 @@ def _project(sample: Sample, root: Path, name: str, *, overlay: bool = False) ->
     inherited = tuple(views), sample.context.get("overlay/" + name)
     sample.context[prefix + "/views"] = inherited
     with contextlib.suppress(OSError, ValueError), safe.directory(directory / "experiments") as fd:
-        for folder in _folders(fd):
-            path = prefix + "/experiments/" + folder
-            sample.records[path] = inherited, _study(fd, folder)
+        for experiment in _folders(fd):
+            path = prefix + "/experiments/" + experiment
+            sample.records[path] = inherited, _study(fd, experiment)
 
 
 class Incremental:

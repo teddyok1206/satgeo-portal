@@ -55,7 +55,7 @@ def _load_adapter(path: Path) -> ModuleType:
 
 
 def _latest(exp: Record) -> float:
-    dates = []
+    dates: list[str] = []
     for item in [exp, *exp["runs"]]:
         dates.extend(file["modified"] for file in item["artifacts"])
         dates.append(item.get("updated_at") or item.get("created_at", ""))
@@ -84,8 +84,8 @@ def _collect(
     systems: dict[str, str] = {}
     if adapter is not None:
         projects, experiments, systems = adapter.collect(root, projects, issues)
-    for project in projects:
-        experiments.extend(adapters.common(root, project, issues, memo))
+    for entry in projects:
+        experiments.extend(adapters.common(root, entry, issues, memo))
     counts = Counter(e["key"].casefold() for e in experiments)
     issues.extend(f"{k} · 중복 실험 ID {v}건 제외" for k, v in counts.items() if v > 1)
     experiments = [e for e in experiments if counts[e["key"].casefold()] == 1]

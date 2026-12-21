@@ -10,8 +10,11 @@ from pathlib import Path
 
 from app import contract, producer, reservations, safe
 
-STATES = contract.VALIDATOR.schema["properties"]["status"]["enum"]
-KINDS = contract.VALIDATOR.schema["$defs"]["artifact"]["properties"]["kind"]["enum"]
+SCHEMA = contract.VALIDATOR.schema
+if isinstance(SCHEMA, bool):
+    raise ValueError("실험 규격의 상태 및 결과물 정의가 필요합니다.")
+STATES = SCHEMA["properties"]["status"]["enum"]
+KINDS = SCHEMA["$defs"]["artifact"]["properties"]["kind"]["enum"]
 PROJECT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 SERIES = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,110}")
 

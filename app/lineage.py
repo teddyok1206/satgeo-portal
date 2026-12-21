@@ -55,7 +55,7 @@ def read_owners(
     root: Path, projects: list[Record], issues: list[str]
 ) -> dict[str, dict[str, str] | None]:
     """Read each local project's claims once. Corruption revokes citation trust."""
-    owners = {}
+    owners: dict[str, dict[str, str] | None] = {}
     for project in projects:
         pid = project["id"]
         if project["path"] == "projects/" + pid:

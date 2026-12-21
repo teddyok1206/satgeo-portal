@@ -89,6 +89,7 @@ def attach(
         for result in [e, *e["runs"]]
         for name in result.get("datasets", [])
     }
+    device: Record | None
     for device in storage:
         device["evidence"] = (
             "historical"

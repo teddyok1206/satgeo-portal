@@ -4,9 +4,10 @@ import argparse
 import json
 import math
 import os
+from collections.abc import Hashable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -40,9 +41,9 @@ def visible(name: str) -> bool:
     return not name.startswith(".") and name.casefold() not in IGNORED
 
 
-def _unique(items: list[tuple[str, Any]]) -> Record:
+def _unique(items: list[tuple[str, Any]]) -> dict[Hashable, Any]:
     """Reject ambiguous map keys instead of silently keeping the last value."""
-    result: Record = {}
+    result: dict[Hashable, Any] = {}
     for key, value in items:
         if not isinstance(key, str) or key in result:
             raise ValueError("문자열 키만 허용하며 키를 중복할 수 없습니다.")
@@ -56,12 +57,12 @@ class ContractLoader(yaml.SafeLoader):
     depth = 0
     nodes = 0
     # Keep unquoted ISO dates as strings without changing PyYAML's global rules.
-    yaml_implicit_resolvers: ClassVar[dict] = {
+    yaml_implicit_resolvers = {
         ch: [(tag, regex) for tag, regex in tags if not tag.endswith(":timestamp")]
         for ch, tags in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
 
-    def compose_node(self, parent: Any, index: Any) -> yaml.Node:
+    def compose_node(self, parent: Any, index: Any) -> yaml.Node | None:
         event = self.peek_event()
         if event.anchor is not None or event.tag is not None:
             raise ValueError("YAML 앵커, 별칭, 태그는 사용할 수 없습니다.")
@@ -73,7 +74,7 @@ class ContractLoader(yaml.SafeLoader):
         self.depth -= 1
         return result
 
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> Record:
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Hashable, Any]:
         return _unique(self.construct_pairs(node, deep))
 
 

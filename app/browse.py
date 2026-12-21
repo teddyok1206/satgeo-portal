@@ -34,7 +34,7 @@ def brief(exp: Record) -> Record:
 
 def compact(data: Record) -> bytes:
     """Serialize navigation only. Request metadata for the active page separately."""
-    summary = dict(
+    summary: Record = dict(
         data,
         compact=True,
         experiments=[brief(e) for e in data["experiments"]],

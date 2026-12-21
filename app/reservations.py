@@ -100,7 +100,7 @@ def _folders(parent: Path, collection: str) -> list[Path]:
 
 def _targets(record: contract.Record, owner: str, project: str) -> set[str]:
     """Mirror graph target scoping for a single experiment or run declaration."""
-    targets = set()
+    targets: set[str] = set()
     if owner == project:
         targets.update(item.casefold() for item in record.get("parent_experiments", []))
     for rel in record.get("relations", []):

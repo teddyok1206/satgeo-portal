@@ -155,7 +155,7 @@ def preview(root: Path, item: Record) -> Record | tuple[bytes, str]:
     if mode == "csv":
         if truncated:
             text = text.rpartition("\n")[0]
-        rows = []
+        rows: list[list[str]] = []
         blocked = set()
         for row in csv.reader(io.StringIO(text)):
             if len(rows) > ROW_LIMIT:

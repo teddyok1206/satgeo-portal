@@ -65,7 +65,7 @@ def _label(root: Path, filename: str, project: str, issues: list[str], series: s
 def projects(root: Path, issues: list[str] | None = None) -> list[Record]:
     """Recognize explicit project folders with optional display declarations."""
     issues = [] if issues is None else issues
-    results = [
+    results: list[Record] = [
         dict(id=name, title=name, description="", path=f"projects/{name}")
         for name in folders(root / "projects")
         if safe.redact(name) == name and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
@@ -86,7 +86,7 @@ def projects(root: Path, issues: list[str] | None = None) -> list[Record]:
 
 def _result(root: Path, folder: str, data: Record) -> Record:
     """Expose selected fields only. Never trust URLs, IDs or server paths from extensions."""
-    output = {
+    output: Record = {
         k: data[k]
         for k in (
             "status",

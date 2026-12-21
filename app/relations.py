@@ -64,7 +64,8 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
                 settings_node = node(
                     "configuration",
                     owner,
-                    "Configuration · " + result.get("run_id", e["experiment_id"]),
+                    "Configuration · "
+                    + (result["run_id"] if "run_id" in result else e["experiment_id"]),
                     **({"run_id": result["run_id"]} if "run_id" in result else {}),
                     **context,
                 )
