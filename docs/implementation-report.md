@@ -17,3 +17,15 @@
 | `python -I scripts/scale_browser.py` | 같은 규모에서 임시 포트와 실제 Chrome을 사용한 목록·필터·상세·비교·그래프 검증 |
 
 Python 명령은 `conda activate PORTAL` 후 실행한다. UI 시험은 깨끗한 체크아웃에서 의존성을 설치하고 공통 모듈만으로 빌드한 뒤 수행한다. 전용 모듈 시험은 npm 오프라인 캐시가 필요하다. 임시 서비스와 launchd 시험은 운영 등록을 사용하지 않는다. 실제 장비의 승인, 실제 로그인과 전원 재기동, 외부 데이터의 읽기 성능, 다른 플랫폼의 설치는 별도로 검증해야 한다.
+
+## 두 번째 수정 후보의 격리 검사
+
+독립된 데모 복제본과 별도 HOME, TMPDIR, 사전 준비된 npm 캐시에서 수행한다. 운영 포털이나 기존 에이전트의 수명에 개입하지 않는다. `make check` 뒤에 다음을 실행한다.
+
+```sh
+python -IB scripts/isolated_check.py
+python -IB scripts/rc2_browser.py
+python -B -m pytest -v -s -W error tests
+```
+
+첫 검사는 동적 루프백 포트와 테스트 전용 진입점으로 기존 데모 일곱 그룹, 실험 생성과 자동 편입, 실제 합성 자식의 재연결·종료를 검사한다. 두 번째는 요약 경계와 인용 복구, 상태 표시와 합성 웹 셸을 검사한다. 실제 운영 앱의 선택적 브라우저 검사는 별개다.
