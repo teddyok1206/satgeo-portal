@@ -303,6 +303,7 @@ def test_reject_unsafe_files_and_versions(root: Path) -> None:
 
 
 def test_registry_discovers_code_manifest_only(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(views.settings, "CONFIG", root / "profile")
     base = root / "modules"
     data = {**views.registry()["metrics-table"], "id": "new-module"}
     monkeypatch.setattr(views, "MODULES", base)
@@ -341,4 +342,9 @@ def test_local_module_registration_filters_unrelated_fields(
     monkeypatch.setattr(views.settings, "CONFIG", root)
     assert module.name not in views.registry()
     (root / "modules.json").write_text(json.dumps({"modules": [str(module)]}))
-    assert views.registry()[module.name] == manifest
+    from app import extensions
+
+    assert module.name not in views.registry()  # Legacy declarations require renewed trust.
+    pin = extensions.inspect(module)[0]["sha256"]
+    extensions.change("module-register", str(module), pin)
+    assert views.registry()[module.name] == {**manifest, "digest": pin}

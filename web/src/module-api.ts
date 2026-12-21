@@ -8,6 +8,7 @@ interface Origin {
 export interface Panel extends Origin {
   id: string;
   module: string;
+  digest?: string;
   version?: string;
   inputs: Record<string, string>;
   config: Record<string, unknown>;
@@ -28,6 +29,7 @@ export interface ResolvedView {
   versions: Record<string, string>;
 }
 export interface Manifest {
+  digest?: string;
   id: string;
   version: string;
   name: string;

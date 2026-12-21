@@ -98,15 +98,10 @@ def registry() -> dict[str, Record]:
         except (KeyError, OSError, TypeError, ValueError, SchemaError):
             # A reference to this unavailable module gets its own panel error.
             continue
-    try:
-        config = contract.read_record(settings.CONFIG, "modules.json")
-        for path in config["modules"]:
-            folder = Path(path)
-            if not folder.is_absolute() or not ID.fullmatch(folder.name) or folder.name in modules:
-                continue
-            modules[folder.name] = _manifest(settings.local_root(path))
-    except (OSError, ValueError, TypeError, KeyError, SchemaError):
-        pass
+    from app import extensions
+
+    for key, item in extensions.active().items():
+        modules.setdefault(key, item)
     return modules
 
 
@@ -306,6 +301,8 @@ def _bind(panel: Record, modules: Record, results: list[Record]) -> None:
         panel["inputs"] = {k: _input(ref, accepted[k], results) for k, ref in refs.items()}
         panel["config"] = config
         panel["version"] = module["version"]
+        if "digest" in module:
+            panel["digest"] = module["digest"]
         manifest = f"portal/web/src/modules/{module['id']}/module.json"
         if not (MODULES / module["id"]).is_dir():
             manifest = f"local-module:{module['id']}/module.json"

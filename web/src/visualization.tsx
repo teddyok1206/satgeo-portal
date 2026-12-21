@@ -65,6 +65,7 @@ function Body({
   const {manifest} = module;
   const version = view.versions[panel.module];
   if (
+    manifest.digest !== panel.digest ||
     (version && version !== manifest.version) ||
     (panel.version && panel.version !== manifest.version)
   )

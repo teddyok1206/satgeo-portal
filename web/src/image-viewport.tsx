@@ -45,6 +45,30 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
   const image = useRef<HTMLImageElement>(null);
   const drag = useRef<{px: number; py: number; view: Viewport} | null>(null);
   const [failed, setFailed] = useState(false);
+  const [size, setSize] = useState<{width: number; height: number}>();
+  const [pointer, setPointer] = useState<string>();
+  const raster =
+    input.type === 'artifact' && /[.](?:png|jpe?g)$/i.test(input.artifact.path)
+      ? input.artifact.id
+      : undefined;
+  useEffect(() => {
+    setPointer(undefined);
+    setSize(undefined);
+    setFailed(false);
+    if (!raster) return;
+    const abort = new AbortController();
+    fetch('/api/artifacts/' + encodeURIComponent(raster) + '/dimensions', {
+      signal: abort.signal,
+    })
+      .then((response) => (response.ok ? response.json() : undefined))
+      .then((value) => {
+        if (!abort.signal.aborted) setSize(value);
+      })
+      .catch(() => {
+        /* Header unavailable. The preview may still be readable. */
+      });
+    return () => abort.abort();
+  }, [raster]);
   const {
     state: {viewport},
     emit,
@@ -114,11 +138,23 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
+          setPointer(undefined);
           drag.current = {px: e.clientX, py: e.clientY, view: viewport};
         }}
+        onPointerLeave={() => setPointer(undefined)}
         onPointerMove={(e) => {
           const start = drag.current,
             img = image.current;
+          if (size && img?.naturalWidth && !start) {
+            const rect = img.getBoundingClientRect();
+            const px = Math.floor(((e.clientX - rect.left) * size.width) / rect.width);
+            const py = Math.floor(((e.clientY - rect.top) * size.height) / rect.height);
+            setPointer(
+              px >= 0 && py >= 0 && px < size.width && py < size.height
+                ? 'x ' + px + ' · y ' + py
+                : undefined,
+            );
+          }
           if (
             !start ||
             !img?.clientWidth ||
@@ -146,6 +182,11 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
           onError={() => setFailed(true)}
         />
       </div>
+      {size && (
+        <small data-pixels="" className="subtle">
+          원본 {size.width} × {size.height} px · {pointer || '그림 위에서 좌표 확인'}
+        </small>
+      )}
     </figure>
   );
 }

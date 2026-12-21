@@ -1,0 +1,22 @@
+{
+  "id": "time-series",
+  "name": "Time Series",
+  "description": "CSV 미리보기의 숫자 또는 ISO 시간축에 대한 수치 변화를 표시합니다.",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {"file": ["csv"]},
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "title": {"type": "string", "maxLength": 120},
+      "x": {"type": "integer", "minimum": 0, "maximum": 119},
+      "y": {"type": "integer", "minimum": 0, "maximum": 119}
+    },
+    "additionalProperties": false
+  },
+  "defaults": {"title": "시계열", "x": 0, "y": 1},
+  "interactions": [],
+  "dependencies": [],
+  "error_handling": "panel"
+}

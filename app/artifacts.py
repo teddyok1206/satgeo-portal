@@ -161,3 +161,24 @@ def preview(root: Path, item: Record) -> Record | tuple[bytes, str]:
         # Block the whole preview for potential multiline secrets.
         text = safe.redact(text)
     return {"text": text, "truncated": truncated}
+
+
+def dimensions(root: Path, item: Record) -> dict[str, int]:
+    """Read raster header dimensions without materializing original pixels."""
+    path = item["path"]
+    if (
+        item["preview"] != "image"
+        or not safe.allowed(path)
+        or Path(path).suffix.lower() not in {".png", ".jpg", ".jpeg"}
+    ):
+        raise ValueError("No raster dimensions")
+    with safe.opened(root, path) as (fd, info):
+        if identifier(path, info) != item["id"] or info.st_size > IMAGE_LIMIT:
+            raise ValueError("Stale result")
+        with io.open(fd, "rb", closefd=False) as handle:
+            # Metadata chunks can be large. Unusually long headers have no inspector.
+            header = handle.read(256 * 1024)
+    with Image.open(io.BytesIO(header), formats=["JPEG", "PNG"]) as image:
+        if image.width * image.height > PIXEL_LIMIT:
+            raise ValueError("Too many pixels")
+        return {"width": image.width, "height": image.height}

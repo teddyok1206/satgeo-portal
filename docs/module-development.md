@@ -1,8 +1,8 @@
 # 시각화 모듈 개발
 
-포털 화면은 신뢰할 수 있는 로컬 TypeScript 컴포넌트만 실행한다. 연구별 `view.yaml`에는 모듈 ID, 버전, 데이터 참조, 레이아웃과 설정을 기록한다. 실험 디렉터리에서 JavaScript를 찾거나 연구 코드를 불러오지 않는다. 기존 모듈의 배치만 바꾸려면 YAML 변경 후 재색인한다. 새 모듈을 추가할 때는 웹 빌드도 갱신한다.
+포털 화면은 신뢰할 수 있는 로컬 TypeScript 컴포넌트만 실행한다. 연구별 `view.yaml`에는 모듈 ID, 버전, 데이터 참조, 레이아웃과 설정을 기록한다. 실험 디렉터리에서 JavaScript를 찾거나 연구 코드를 불러오지 않는다. 기존 모듈의 배치만 바꾸려면 YAML 변경 후 자동 감지 결과를 확인한다. 새 모듈을 추가할 때는 웹 빌드도 갱신한다.
 
-## 네 가지 기본 모듈
+## 여섯 가지 기본 모듈
 
 | ID · 1.0.0 | 필수 입력 | 설정 | 조작 |
 |---|---|---|---|
@@ -10,21 +10,45 @@
 | `image-comparison` | `left`와 `right`에 그림 각 한 개 | 위와 같음 | 같은 패널의 두 이미지가 배율과 이동을 공유 |
 | `metrics-table` | `metrics: metrics` | `keys`에 표시할 지표 이름 배열 | 지표 선택, 5개 이상이면 검색 |
 | `interactive-plot` | `metrics: metrics` | `keys`, `height` 160~1200px, 기본 280 | 포인터·키보드 포커스로 값 확인, 클릭으로 선택·해제 |
+| `artifact-preview` | `file`에 CSV 또는 텍스트 | `title` | 표 검색·정렬, Markdown 본문과 원문 전환 |
+| `time-series` | `file`에 CSV | 0부터 세는 열 번호 `x`와 `y`, 기본 0과 1 | 수치 열 선택, 포인터·슬라이더로 값 확인 |
 
 모든 모듈에 `config.title`로 제목을 지정할 수 있다. `keys`가 비어 있으면 모든 지표를 사용한다. 플롯은 단위와 조건이 같은 지표를 묶고 가려졌거나 명시되지 않은 단위·조건의 지표는 각각 분리한다. 선택 실행의 지표가 비어 있으면 실험 공통 지표를 참고용으로만 표시한다. 확대 아이콘은 패널을 대화상자로 열고 Esc는 원래 배치로 돌아간다. 패널 내부를 다시 만들지 않으므로 표 검색어, 플롯에서 고른 단위와 지표, 그림의 확대 위치가 유지된다.
 
-## 개인 모듈 등록
+PNG·JPEG는 파일 헤더에서 확인 가능한 원본 크기와 포인터 위치를 표시한다. 좌상단이 (0, 0)이고 오른쪽과 아래로 좌표가 증가한다. 확대·이동한 미리보기 위의 상대 위치를 원본 격자에 대응시킨 값이다. 미리보기는 긴 변이 2800px까지 축소될 수 있다. 원본 픽셀값 판독과 지리 좌표는 지원하지 않는다. SVG와 헤더를 안전하게 읽을 수 없는 경우에는 좌표를 생략한다.
 
-저장소에 개인 코드를 추가하지 않고 직접 검토한 렌더러를 등록할 수 있다. 저장소 외부의 로컬 디렉터리 `metric-count`에 [템플릿](../templates/module/)의 `module.json`과 `index.tsx`를 복사한다. 포털 루트의 `.local/config/modules.json`에서 이 폴더를 명시한다. 예시 경로를 실제 절대 경로로 바꾼다.
+## 개인 모듈 등록 · 등록부 v2
 
-```json
-{"modules":["/absolute/path/to/metric-count"]}
+포털 바깥의 로컬 폴더에 [합성 템플릿](../templates/module/) 두 파일을 준비한다. 폴더 이름과 선언의 ID를 일치시킨다. 예시는 빈 임시 폴더를 만든다.
+
+```sh
+MODULE_DIR="$(cd "$(mktemp -d)" && pwd -P)/metric-count"
+mkdir "$MODULE_DIR"
+cp templates/module/module.json templates/module/index.tsx "$MODULE_DIR/"
+./portal module-check "$MODULE_DIR"
 ```
 
-- 설정 파일이 없거나 배열이 비어 있으면 기본 모듈만 등록한다. 폴더 이름은 모듈 ID와 같아야 한다. 중복 ID, 심볼릭 링크, 외장·클라우드 경로는 허용하지 않는다.
-- 외부 모듈은 단일 `index.tsx` 파일에 구현한다. 템플릿의 `../../module-api.ts` 타입 경로를 유지한다. 웹 빌드는 선언(최대 128 KiB)과 진입점(최대 2 MiB)만 읽고 개별 모듈의 다른 파일은 복사하지 않는다. 코드는 신뢰한 로컬 앱 권한으로 실행되므로 코드와 선언에 개인 경로나 비밀값을 직접 넣지 않는다.
-- `web/`에서 `npm run build`, `npm run lint`, `npm test` 후 포털 루트에서 `./portal reindex`를 실행하고 포털 화면을 새로고침한다. 설정에서 모듈을 제거하면 같은 절차를 거쳐 번들에서 제외한다.
-- 외부 코드의 로컬 사본은 `web/src/.registered/`에 내용별 해시로 보관한다. 자동 삭제하지 않는다. 이 폴더와 `web/src/registry.generated.ts`, `web/dist/`, `.local/`은 버전 관리에서 제외한다. 등록 파일에 적은 절대 경로는 브라우저 번들에 전달하지 않는다.
+`module-check`는 ID, 버전, SHA-256을 출력한다. 개발자가 두 파일을 직접 읽고 안전성을 확인한 후 마지막 값을 `REVIEWED_DIGEST`로 정한다. 해시는 검토한 내용의 일치 여부만 확인한다. 모듈은 브라우저에서 포털과 같은 권한으로 실행되므로 신뢰하지 않는 코드는 등록하지 않는다.
+
+```sh
+./portal module-register "$MODULE_DIR" --trust "$REVIEWED_DIGEST"
+./portal module-list
+(cd web && npm run build && npm run lint && npm test)
+./portal reindex
+```
+
+화면을 새로고침하고 해당 패널의 동작과 적용된 보기 설정을 확인한다. 비활성화와 재활성화도 등록 후와 동일한 웹 빌드·재색인·새로고침이 필요하다. 이미 열린 탭의 코드를 즉시 회수할 수 없으므로 긴급 비활성화 시 탭을 닫고 포털을 중지한 후 처리한다.
+
+```sh
+./portal module-disable metric-count
+# 검토를 마친 뒤 다시 사용할 때만 실행
+./portal module-enable metric-count --trust "$REVIEWED_DIGEST"
+```
+
+- 검토한 두 파일은 `.local/modules/<sha256>/<id>/`에 고정한다. 원본이 바뀌어도 설치 내용은 유지한다. 변경판은 버전을 바꾸고 다시 검사·등록한다. 현재 등록된 ID와 버전이 같으면서 내용이 바뀐 경우 등록을 차단한다. 한 ID에는 한 버전만 활성화한다.
+- 개인 등록부는 `.local/config/modules.json`에 저장한다. 0.1의 경로 목록은 검토 대기 상태로 읽는다. 기존 경로를 대상으로 파일별 재검토와 `module-register`를 수행하면 해당 경로가 대기 목록에서 빠진다. 대기 목록을 임의로 실행하거나 개인 백업에 포함하지 않는다.
+- 모듈은 단일 `index.tsx`에 구현한다. 외부 모듈의 import는 React와 `../../module-api.ts`만 허용한다. 선언은 128 KiB, 소스는 2 MiB까지다. 빌드는 두 파일의 해시를 함께 확인하고 변경된 소스와 동적 import를 거부한다. 등록부와 빌드의 버전 또는 해시가 다르면 패널이 복구 안내를 표시한다.
+- 오래된 사본과 빌드 산출물은 자동으로 제거하지 않는다. `web/src/.registered/`, `web/src/registry.generated.ts`, `web/dist/`, `.local/`은 Git에서 제외한다. 개인 백업은 [개인 환경 복원 절차](personal-recovery.md)를 참고한다.
 
 ## 공용 모듈 개발 및 검증
 
@@ -80,3 +104,7 @@ tabs:
 | 특정 실행의 플롯 | `#/experiments/demo/DEMO-002?run=r02&tab=view:curves` |
 
 `npm test`는 새 모듈 템플릿을 임시 디렉터리에서만 등록·빌드한다. 그룹별 이벤트, 출처 구분, 오류 격리와 실제 React 렌더링은 합성 기록으로 확인한다. 브라우저 검증은 포털 통합 테스트에서 별도로 수행한다.
+
+## 격리 검증
+
+PORTAL 환경에서 `python -I scripts/extension_check.py`를 실행한다. Apple Silicon, Node, Chrome과 설치 중 채운 npm 캐시가 필요하다. 이 검사는 임시 설치 두 곳에서 개인 모듈 등록, 개인 자산 내보내기와 복원, 새 연구 루트, 재신뢰 및 웹 빌드를 검증한다. 별도 임시 포트의 브라우저에서 다섯 단계의 보기 상속, 개인 모듈과 렌더러 오류 격리, CSV와 Markdown, 좌표와 비교를 확인한다. 개인 작업 공간이나 실행 중인 포털을 건드리지 않는다.

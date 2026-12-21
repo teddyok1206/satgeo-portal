@@ -1,9 +1,10 @@
 /** Compile an allowlist of local module imports. No view value becomes a JS import. */
 import {createHash} from 'node:crypto';
 import {lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {format, resolveConfig} from 'prettier';
+import ts from 'typescript';
 
 const stat = (path) => lstatSync(path, {throwIfNoEntry: false});
 
@@ -28,9 +29,9 @@ function plainFile(path, limit) {
     throw new Error('Unsafe or oversized registry input');
   return readFileSync(path, 'utf8');
 }
-function manifest(dir) {
+function manifest(dir, raw = plainFile(join(dir, 'module.json'), 128 * 1024)) {
   const name = basename(dir);
-  const meta = JSON.parse(plainFile(join(dir, 'module.json'), 128 * 1024));
+  const meta = JSON.parse(raw);
   if (
     meta.id !== name ||
     name.length > 64 ||
@@ -84,22 +85,56 @@ export function discover(root) {
   return modules;
 }
 
-/** Only the named two-file modules are read. Never walk the external tree. */
+/** Optional renderers must be self-contained. Never bundle arbitrary local files. */
+function validateImports(code) {
+  const tree = ts.createSourceFile('index.tsx', code, ts.ScriptTarget.Latest, true);
+  const visit = (node) => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      !['react', '../../module-api.ts'].includes(node.moduleSpecifier.text)
+    )
+      throw new Error('Unregistered renderer dependency');
+    if (
+      ts.isImportEqualsDeclaration(node) ||
+      node.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node) && node.text === 'require')
+    )
+      throw new Error('Dynamic dependencies are not allowed');
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+}
+
+/** Read only explicitly trusted, content-pinned local modules. */
 function configured(config) {
   if (!directory(dirname(config)) || !stat(config)) return [];
   const data = JSON.parse(plainFile(config, 128 * 1024));
-  if (!Array.isArray(data?.modules) || Object.keys(data).length !== 1)
-    throw new Error('Expected a modules array');
-  return data.modules.map((dir) => {
-    if (
-      typeof dir !== 'string' ||
-      !isAbsolute(dir) ||
-      dir !== resolve(dir) ||
-      !directory(dir)
-    )
-      throw new Error('Expected a canonical, absolute module directory');
-    return {meta: manifest(dir), code: plainFile(join(dir, 'index.tsx'), 2 * 1024 * 1024)};
-  });
+  if (!Array.isArray(data?.modules)) throw new Error('Expected a modules array');
+  if (data.schema_version === undefined && data.modules.every((p) => typeof p === 'string')) {
+    if (data.modules.length) console.warn('Legacy modules need review with module-register');
+    return [];
+  }
+  if (data.schema_version !== 2) throw new Error('Unsupported module registry');
+  return data.modules
+    .filter((pin) => pin.enabled === true)
+    .map((pin) => {
+      if (
+        !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(pin.id) ||
+        !/^[a-f0-9]{64}$/.test(pin.sha256)
+      )
+        throw new Error('Invalid module pin');
+      const dir = join(dirname(config), '..', 'modules', pin.sha256, pin.id);
+      if (!directory(dir)) throw new Error('Missing registered module');
+      const raw = plainFile(join(dir, 'module.json'), 128 * 1024);
+      const code = plainFile(join(dir, 'index.tsx'), 2 * 1024 * 1024);
+      const digest = createHash('sha256').update(raw).update('\0').update(code).digest('hex');
+      if (pin.sha256 !== digest) throw new Error('Module content changed');
+      const meta = manifest(dir, raw);
+      if (pin.version !== meta.version) throw new Error('Module version changed');
+      validateImports(code);
+      return {meta: {...meta, digest}, code};
+    });
 }
 
 /** Immutable staging keeps source paths out of the registry and preserves template imports. */

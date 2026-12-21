@@ -1,0 +1,18 @@
+{
+  "id": "artifact-preview",
+  "name": "Artifact Preview",
+  "description": "등록한 CSV의 행 검색과 정렬, Markdown 보고서와 일반 텍스트 열람",
+  "entry": "index.tsx",
+  "version": "1.0.0",
+  "inputs": {"file": ["csv", "text"]},
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {"title": {"type": "string", "maxLength": 120}},
+    "additionalProperties": false
+  },
+  "defaults": {"title": "자료 보기"},
+  "interactions": [],
+  "dependencies": [],
+  "error_handling": "panel"
+}

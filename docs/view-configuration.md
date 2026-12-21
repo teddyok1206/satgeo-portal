@@ -7,7 +7,7 @@
 1. `cd ~/satgeo-portal`에서 `./portal modules`로 사용할 수 있는 모듈, 버전, 입력과 설정을 확인한다.
 2. 영향을 받을 가장 좁은 단계에 `view.yaml`을 작성한다. 기존 연구 자료를 보존하려면 아래의 포털 오버레이 경로를 쓴다.
 3. `./portal validate-view PATH`로 문서 형식과 명시한 모듈의 설정을 검사한다. 상속되는 입력이나 실제 결과의 존재 여부는 다음 단계에서 확인한다.
-4. `./portal inspect-view PROJECT/EXPERIMENT`에 필요하면 `--run RUN`을 더한다. 이 명령은 현재 파일로 다시 계산한 결과를 출력한다. 변경을 반영하려면 `./portal reindex` 후 화면을 새로고침한다.
+4. `./portal inspect-view PROJECT/EXPERIMENT`에 필요하면 `--run RUN`을 더한다. 이 명령은 현재 파일로 다시 계산한 결과를 출력한다. 파일 변경은 자동 감지 후 반영된다. 자동 감지를 끈 경우 `./portal reindex` 후 화면을 새로고침한다.
 
 ```sh
 ./portal validate-view demo/projects/demo/series/DEMO/view.yaml
@@ -66,6 +66,34 @@ tabs:
 | `image-comparison` | `left`, `right` | `title`, `height` |
 | `metrics-table` | `metrics` | `title`, `keys` |
 | `interactive-plot` | `metrics` | `title`, `keys`, `height` |
+| `artifact-preview` | `file` | `title` |
+| `time-series` | `file` | `title`, `x`, `y` |
+
+### 같은 표와 그래프를 나란히 확인하기
+
+선택한 Run에 `values.csv`, 공통 실험 결과에 `notes.md`가 선언된 경우 다음 탭을 원하는 단계에 추가한다.
+
+```yaml
+schema_version: 1
+tabs:
+  - id: samples
+    title: 표본 검토
+    layout: two-column
+    panels:
+      - id: trajectory
+        module: time-series
+        inputs: {file: "artifact://values.csv"}
+        config: {x: 0, y: 1}
+      - id: samples
+        module: artifact-preview
+        inputs: {file: "artifact://values.csv"}
+      - id: report
+        module: artifact-preview
+        inputs: {file: "artifact://notes.md"}
+```
+
+CSV의 첫 행은 열 이름이다. 그래프의 시간 열은 오름차순 숫자, ISO 날짜, 시간대를 포함한 ISO 시각 중 한 방식으로 작성한다. 수치가 누락된 구간은 선을 잇지 않는다. 검색·정렬·시계열은 서버가 반환한 미리보기 범위에 적용된다. 현재 한도는 192 KiB, 데이터 150행, 120열이다. PDF는 메타데이터만 제공한다.
+
 
 [기본 지표 탭](../views/default.yaml)과 [합성 시리즈 화면](../demo/projects/demo/series/DEMO/view.yaml)을 비교한다. 포털 데모의 `#/experiments/demo/DEMO-002?run=r02&tab=view:curves`에서 구성을 확인한다.
 
@@ -101,4 +129,4 @@ tabs:
 
 `sources`에는 적용한 문서의 순서, 단계, 상대경로와 원문 SHA-256이 남는다. `origin`은 마지막 변경 문서다. `origins`에서 개별 필드의 마지막 선언을 찾을 수 있다. 예를 들어 `config.height`는 해당 높이를 정한 YAML 또는 모듈 기본값을 담은 `module.json`을 가리킨다. `versions`에는 사용한 모듈의 설치 버전이 있다. 버전을 생략하면 설치 버전을 사용한다. 명시한 경우 정확히 일치해야 한다.
 
-모듈 추가는 포털 개발 작업이다. 신뢰한 `web/src/modules/<id>/module.json`과 `index.tsx`를 함께 준비하고 웹 빌드와 테스트를 수행한다. 설정의 `module`은 이 목록에서만 선택한다. 연구 폴더의 코드를 불러오거나 파일 경로·외부 URL을 렌더러로 지정할 수 없다.
+기본 모듈과 [등록하고 검토한 개인 모듈](module-development.md)만 선택할 수 있다. 연구 폴더의 코드를 불러오거나 임의의 파일 경로와 외부 URL을 렌더러로 지정할 수 없다. 개인 모듈의 최종 구성은 설치된 소스의 SHA-256을 `digest`에 함께 기록한다.

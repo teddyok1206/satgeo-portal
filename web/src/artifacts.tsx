@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -177,7 +177,13 @@ function Markdown({text}: {text: string}) {
   return <article className="markdown">{blocks}</article>;
 }
 type Payload = {text?: string; rows?: string[][]; truncated: boolean};
-function Content({file}: {file: Artifact}) {
+export function Content({
+  file,
+  renderRows,
+}: {
+  file: Artifact;
+  renderRows?: (rows: string[][]) => ReactNode;
+}) {
   const [payload, setPayload] = useState<Payload>();
   const [error, setError] = useState(false);
   const [raw, setRaw] = useState(false);
@@ -206,7 +212,11 @@ function Content({file}: {file: Artifact}) {
         </p>
       )}
       {payload.rows ? (
-        <Grid rows={payload.rows} />
+        renderRows ? (
+          renderRows(payload.rows)
+        ) : (
+          <Grid rows={payload.rows} />
+        )
       ) : (
         <>
           {md && (

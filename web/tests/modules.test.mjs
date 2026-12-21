@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {
@@ -138,18 +139,38 @@ function fixture() {
   const root = resolve(mkdtempSync('.test-registration-'));
   const module = join(root, 'private-directory', 'metric-count'),
     src = join(root, 'src'),
-    config = join(root, 'modules.json');
+    config = join(root, 'config', 'modules.json');
+  mkdirSync(join(root, 'config'));
   mkdirSync(module, {recursive: true});
   mkdirSync(join(src, 'modules'), {recursive: true});
   for (const file of ['module.json', 'index.tsx'])
     copyFileSync(join('../templates/module', file), join(module, file));
-  return {root, src, config, module};
+  const pin = () => {
+    const {id, version} = JSON.parse(readFileSync(join(module, 'module.json'), 'utf8'));
+    const sha256 = createHash('sha256')
+      .update(readFileSync(join(module, 'module.json')))
+      .update('\0')
+      .update(readFileSync(join(module, 'index.tsx')))
+      .digest('hex');
+    const destination = join(root, 'modules', sha256, 'metric-count');
+    mkdirSync(destination, {recursive: true});
+    for (const file of ['module.json', 'index.tsx'])
+      copyFileSync(join(module, file), join(destination, file));
+    return {id, version, sha256, enabled: true};
+  };
+  return {root, src, config, module, pin};
 }
 test('a trusted external renderer is opt-in and builds without retaining private paths', () => {
-  const {root, src, config, module} = fixture();
+  const {root, src, config, module, pin} = fixture();
   try {
     assert.doesNotMatch(prepareRegistry(src, config), /metric-count/);
     writeFileSync(config, JSON.stringify({modules: [module]}));
+    assert.doesNotMatch(prepareRegistry(src, config), /metric-count/);
+    const registration = pin();
+    writeFileSync(
+      config,
+      JSON.stringify({schema_version: 2, modules: [registration], pending: []}),
+    );
     const source = prepareRegistry(src, config);
     assert.equal(source, prepareRegistry(src, config));
     assert.match(source, /metric-count/);
@@ -172,31 +193,44 @@ test('a trusted external renderer is opt-in and builds without retaining private
         bundle +
         "\nmodule.exports.registry.get('metric-count').load().then(m=>require('node:assert/strict').equal(typeof m.default,'function'));",
     });
-    writeFileSync(config, JSON.stringify({modules: []}));
+    const path = join(root, 'modules', registration.sha256, registration.id, 'index.tsx');
+    writeFileSync(path, '/* changed */');
+    assert.throws(() => prepareRegistry(src, config), /changed/);
+    writeFileSync(
+      config,
+      JSON.stringify({
+        schema_version: 2,
+        modules: [{...registration, enabled: false}],
+        pending: [],
+      }),
+    );
     assert.doesNotMatch(prepareRegistry(src, config), /metric-count/);
   } finally {
     rmSync(root, {recursive: true});
   }
 });
 test('module allowlist rejects duplicates, mismatched names, relative paths and symlinks', () => {
-  const {root, src, config, module} = fixture();
+  const {root, src, config, module, pin} = fixture();
   try {
     const assertBlocked = (modules) => {
-      writeFileSync(config, JSON.stringify({modules}));
+      writeFileSync(config, JSON.stringify({schema_version: 2, modules, pending: []}));
       assert.throws(() => prepareRegistry(src, config));
     };
-    assertBlocked([module, module]);
-    assertBlocked(['./untrusted']);
+    const row = pin();
+    assertBlocked([row, row]);
+    assertBlocked([{...row, id: '../untrusted'}]);
     const file = join(module, 'module.json');
     const original = readFileSync(file);
     writeFileSync(file, JSON.stringify({...table, id: 'other'}));
-    assertBlocked([module]);
+    assertBlocked([{...pin(), id: row.id}]);
     writeFileSync(file, original);
-    const linked = join(root, 'link');
+    const linked = join(root, 'modules', '0'.repeat(64));
     symlinkSync(join(root, 'private-directory'), linked);
-    assertBlocked([join(linked, 'metric-count')]);
+    assertBlocked([{...row, sha256: '0'.repeat(64)}]);
+    writeFileSync(join(module, 'index.tsx'), "import '../other/local-file.tsx';");
+    assertBlocked([pin()]);
     symlinkSync(module, join(src, '.registered'));
-    assertBlocked([module]);
+    assertBlocked([row]);
     assert.deepEqual(readFileSync(file), original);
   } finally {
     rmSync(root, {recursive: true});
