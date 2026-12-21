@@ -460,3 +460,17 @@ def test_ex01_scan_declarations_only(project: Path) -> None:
     (exp / "sample.csv").write_text("test")
     with patch("app.safe.file_info", side_effect=AssertionError("artifact inspected")):
         assert allocate(project) == (0, "OBS-002_night")
+
+
+def test_ac01_partial_history_excludes_nested_prefix(project: Path) -> None:
+    """LAB does not grant access to a separate, unreviewed LAB-OLD series."""
+    ledger = project / LEDGER
+    ledger.write_text(
+        json.dumps(
+            {"schema_version": 1, "project_id": project.name, "series": ["LAB"], "owners": {}}
+        )
+    )
+    original = ledger.read_bytes()
+    assert explicit(project, "LAB-OLD-003", "LAB") == 2
+    assert ledger.read_bytes() == original
+    assert explicit(project, "LAB-003", "LAB") == 0

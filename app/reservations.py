@@ -280,7 +280,10 @@ def select(project: Path, series: str, *, record: contract.Record | None = None)
         scope = ledger["series"]
         if scope != "*" and (
             series not in scope
-            or (explicit and not explicit.casefold().startswith(series.casefold() + "-"))
+            or (
+                explicit
+                and not re.fullmatch(re.escape(series.casefold()) + r"-[0-9]+", explicit.casefold())
+            )
         ):
             raise ValueError("이력을 확인한 시리즈에만 실험 ID를 할당할 수 있습니다.")
         claims = ledger["owners"]
