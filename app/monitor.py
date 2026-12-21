@@ -96,6 +96,28 @@ def _matches_entry(command: list[str], identity: Record) -> bool:
     return bool(args) and not args[0].startswith("-") and Path(args[0]).name == target
 
 
+def process_birth(proc: psutil.Process) -> float:
+    """Return a stable epoch for comparison with the original on-disk receipt.
+
+    On Darwin, psutil 7.2.2 offsets create_time() by changes in the boot clock
+    since this interpreter started. Its own PID reuse check retains the raw
+    kernel birth stamp. Use that exact stamp on the pinned Darwin build only.
+    All other builds retain the public timestamp and strict identity checks.
+    """
+    if sys.platform == "darwin" and psutil.__version__ == "7.2.2":
+        identity = getattr(proc, "_ident", None)
+        if (
+            isinstance(identity, tuple)
+            and len(identity) == 2
+            and identity[0] == proc.pid
+            and isinstance(identity[1], float)
+            and math.isfinite(identity[1])
+            and identity[1] > 0
+        ):
+            return identity[1]
+    return float(proc.create_time())
+
+
 def _identify(root: Path, service: Record) -> _Process | None:
     """Verify a specific listening or recorded PID, never enumerate processes."""
     identity = service["identity"]
@@ -123,7 +145,7 @@ def _identify(root: Path, service: Record) -> _Process | None:
         return None
 
     proc = psutil.Process(pid)
-    created = proc.create_time()
+    created = process_birth(proc)
     if modified is not None and created > modified:
         raise _Unverified("PID 기록보다 늦게 시작된 프로세스입니다.")
     expected = identity["executable"]
@@ -150,7 +172,7 @@ def _identify(root: Path, service: Record) -> _Process | None:
 def _confirm_owner(service: Record, process: _Process) -> None:
     """Do not publish a healthy result after a port handover or PID reuse."""
     if _listener(service["port"], service["timeout"]) != process.pid or (
-        psutil.Process(process.pid).create_time() != process.created
+        process_birth(psutil.Process(process.pid)) != process.created
     ):
         raise _Unverified("응답 확인 중 포트 소유자가 변경됐습니다.")
 

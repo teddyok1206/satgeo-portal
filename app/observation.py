@@ -74,7 +74,7 @@ class Observer(monitor.Monitor):
 
     def _check(self, rule: Record, proc: monitor._Process) -> None:
         target = psutil.Process(proc.pid)
-        if target.create_time() != proc.created or target.uids().effective != os.getuid():
+        if monitor.process_birth(target) != proc.created or target.uids().effective != os.getuid():
             raise monitor._Unverified("동일 사용자와 실행 시각 확인 불가")
         if rule.get("executable") and target.exe() != rule["executable"]:
             raise monitor._Unverified("승인된 실행 환경과 다름")
@@ -93,7 +93,7 @@ class Observer(monitor.Monitor):
     def _child(rule: Record, proc: monitor._Process) -> int | None:
         """Return the direct worker only when the approved supervisor still owns it."""
         supervisor = psutil.Process(proc.pid)
-        if supervisor.create_time() != proc.created:
+        if monitor.process_birth(supervisor) != proc.created:
             raise monitor._Unverified("감독자 세대가 변경됐습니다.")
         spec = rule["child"]
         matches = []

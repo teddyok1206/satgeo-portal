@@ -181,3 +181,41 @@ def test_previous_timeout_does_not_spawn_unbounded_commands(tmp_path: Path) -> N
     live._draining[("lab", True)] = Mock(poll=Mock(return_value=None))
     with pytest.raises(management.Denied, match="이전 실행기"):
         live._invoke("lab", "status")
+
+
+def test_pid_birth_survives_macos_clock_adjustment(tmp_path: Path) -> None:
+    """Wall-clock adjustment must not change the identity stored in a PID receipt."""
+    import os
+    import sys
+
+    import psutil
+
+    from app import monitor
+
+    if sys.platform != "darwin" or psutil.__version__ != "7.2.2":
+        pytest.skip("Specific to the Darwin process timestamp implementation")
+
+    process = psutil.Process()
+    pid_path = tmp_path.resolve() / "observer.pid"
+    pid_path.write_text(str(process.pid))
+    birth = process._ident[1]
+    os.utime(pid_path, (birth + 0.1, birth + 0.1))
+    service = {
+        "identity": {
+            "pid_file": pid_path.name,
+            "executable": Path(process.exe()).name,
+            "argument": "observer.py",
+        },
+        "cwd": process.cwd(),
+        "capabilities": [],
+    }
+    with (
+        patch("psutil._psosx.INIT_BOOT_TIME", psutil.boot_time() + 2),
+        patch.object(monitor, "_matches_entry", return_value=True),
+    ):
+        assert psutil.Process().create_time() > pid_path.stat().st_mtime
+        sample = monitor._identify(pid_path.parent, service)
+        assert sample and sample.created == birth and sample.pid == process.pid
+        os.utime(pid_path, (birth - 1, birth - 1))
+        with pytest.raises(monitor._Unverified, match="PID"):
+            monitor._identify(pid_path.parent, service)

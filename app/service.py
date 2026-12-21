@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 import psutil
 import uvicorn
 
-from app import api, index, safe
+from app import api, index, monitor, safe
 
 STATE = index.CACHE.parent / "service.json"
 ENTRY = str(index.PORTAL / "main.py")
@@ -31,7 +31,7 @@ def process() -> psutil.Process | None:
         data = json.loads(safe.read_bytes(STATE.parent, STATE.name, 4096))
         proc = psutil.Process(data["pid"])
         if (
-            proc.create_time() == data["started"]
+            monitor.process_birth(proc) == data["started"]
             and proc.cmdline() == command(data["token"])
             and proc.uids().effective == os.getuid()
             and proc.exe() == os.path.realpath(sys.executable)
@@ -61,7 +61,10 @@ def serve(token: str) -> int:
     with safe.private_output(STATE, replace=True) as out:
         json.dump(
             dict(
-                pid=os.getpid(), started=proc.create_time(), token=token, profile=index.CACHE.name
+                pid=os.getpid(),
+                started=monitor.process_birth(proc),
+                token=token,
+                profile=index.CACHE.name,
             ),
             out,
         )

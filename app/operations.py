@@ -250,10 +250,10 @@ class Operations(monitor.Monitor):
             result.update(
                 pid=proc.pid,
                 verified=True,
-                started_at=proc.create_time(),
+                started_at=monitor.process_birth(proc),
                 memory_bytes=proc.memory_info().rss,
                 cpu_percent=proc.cpu_percent(interval=0.07),
-                uptime_seconds=max(0, int(time.time() - proc.create_time())),
+                uptime_seconds=max(0, int(time.time() - monitor.process_birth(proc))),
                 responding=ready,
                 embed="allowed" if ready and self.specs[sid].get("embed") else "blocked",
             )

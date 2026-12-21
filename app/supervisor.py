@@ -209,7 +209,7 @@ class Detached:
                 return None
             if (
                 state["digest"] != plan.digest
-                or proc.create_time() != state["started"]
+                or monitor.process_birth(proc) != state["started"]
                 or proc.uids().real != os.getuid()
                 or proc.uids().effective != os.getuid()
                 or proc.exe() != plan.command[0]
@@ -401,7 +401,9 @@ class Detached:
                 self._event(state, "FAILED")
                 raise Denied("서비스를 시작할 수 없습니다.") from None
             try:
-                state.update(pid=child.pid, started=psutil.Process(child.pid).create_time())
+                state.update(
+                    pid=child.pid, started=monitor.process_birth(psutil.Process(child.pid))
+                )
                 save(self.folder, self.receipt, state)
             except (psutil.Error, OSError, ValueError, Denied):
                 if "jobs" in self.service["capabilities"]:

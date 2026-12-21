@@ -38,3 +38,5 @@ CHECK=$(mktemp -d)
 "$CHECK/bin/python" -m pip install --only-binary=:all: -r environment/requirements-dev.txt
 "$CHECK/bin/mypy" --ignore-missing-imports app main.py
 ```
+
+macOS에서 psutil 7.2.2는 한 프로세스가 오래 살아 있는 동안 시스템 시계가 조정되면 표시용 시작 시각도 바꾼다. 이 버전에서만 PID 재사용 검사와 같은 커널 시작 시각을 저장 기록과 대조한다. 다른 버전은 공개 API를 사용한다. 버전을 올릴 때 `tests/test_operational_resilience.py`의 시계 보정과 이전 PID 기록 거부 사례를 새 버전에서 재검증한다. 시각 비교에 임의의 허용 오차를 더하지 않는다.
