@@ -138,7 +138,9 @@ def _project(sample: Sample, root: Path, name: str, *, overlay: bool = False) ->
                 views.append((item, run, _fixed(folder / "runs" / run, ("view.yaml",))))
         sample.context["overlay/" + name] = tuple(views)
         return
-    sample.context[prefix] = _fixed(directory, ("project.yaml", "publications.yaml"))
+    sample.context[prefix] = _fixed(
+        directory, ("project.yaml", "publications.yaml", "experiment-reservations.json")
+    )
     inherited = tuple(views), sample.context.get("overlay/" + name)
     sample.context[prefix + "/views"] = inherited
     with contextlib.suppress(OSError, ValueError), safe.directory(directory / "experiments") as fd:
@@ -243,7 +245,13 @@ class Incremental:
                 if pending:
                     # A continuously written result cannot hold unrelated experiments hostage.
                     dirty -= pending
-                    if not dirty:
+                    # Context-only edits and removals still need a snapshot.
+                    if (
+                        not dirty
+                        and self.sample is not None
+                        and sample.context == self.sample.context
+                        and not (self.sample.records.keys() - sample.records.keys())
+                    ):
                         return None
             memo = {
                 path: entry
@@ -291,9 +299,9 @@ class Incremental:
             return catalog
 
 
-def _config() -> tuple[bool, float, float, bool]:
+def _config(directory: Path | None = None) -> tuple[bool, float, float, bool]:
     try:
-        data = contract.read_record(settings.CONFIG, "discovery.yaml")
+        data = contract.read_record(directory or settings.CONFIG, "discovery.yaml")
     except FileNotFoundError:
         return True, 5.0, 0.5, True
     enabled, interval, debounce = (

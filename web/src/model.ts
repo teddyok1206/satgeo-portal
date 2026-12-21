@@ -58,6 +58,7 @@ export type Experiment = Result & {
   parent_experiments: string[];
 };
 export type GraphNode = {
+  verification?: 'verified' | 'unverified';
   run_id?: string;
   viewer?: string;
   id: string;
@@ -267,6 +268,8 @@ export function result(e: Experiment, run?: Run): Result {
         ...e,
         ...run,
         // A run never inherits experiment-wide observations.
+        git_commit: run.git_commit,
+        working_tree_dirty: run.working_tree_dirty,
         interpretation: run.interpretation,
         metrics: run.metrics,
         parameters: {...e.parameters, ...run.parameters},
@@ -275,10 +278,58 @@ export function result(e: Experiment, run?: Run): Result {
       }
     : e;
 }
+/** Preserve scope as well as revision when a file belongs to both a run and its parent. */
+export function comparisonImages(exp: Experiment, run?: Run) {
+  return (run ? [run, exp] : [exp]).flatMap((owner) => {
+    const scope = 'run_id' in owner ? owner.run_id : undefined;
+    return owner.artifacts
+      .filter((file) => file.preview === 'image')
+      .map((file) => ({key: JSON.stringify([scope, file.id]), scope, file}));
+  });
+}
+
+export function treeState(data: Result) {
+  return data.working_tree_dirty === undefined
+    ? '미기록'
+    : data.working_tree_dirty
+      ? '변경 있음'
+      : '변경 없음';
+}
+
+/** Inherit only labelled defaults. A commit is never an environment default. */
+export function provenance(
+  data: Result,
+  run: Run | undefined,
+  field: 'code_version' | 'environment',
+) {
+  const value = data[field];
+  return value && run && run[field] === undefined ? value + ' (실험 공통)' : value;
+}
+
 export function neighbors(node: string, catalog: Catalog) {
   return catalog.graph.edges.filter((e) => e.target === node || e.source === node);
 }
+/** Publication bookmarks must resolve through the exact current citation, never a placeholder. */
+export function isResolvedNode(node: GraphNode, catalog: Catalog) {
+  const citation = /^(?:figure|table):([^:]+:[^/]+\/[^/]+)\/([^/]+)$/.exec(node.id);
+  if (!citation) return true;
+  const [, publication, reference] = citation;
+  if (!reference.startsWith('ref-')) return false;
+  const record = catalog.publications?.find((p) => p.node_id === publication);
+  return !!record?.sources.some(
+    (source) =>
+      source.source_node === node.id &&
+      !source.missing &&
+      source.verification !== 'mismatch' &&
+      source.experiment_key === node.experiment_key &&
+      source.run_id === node.run_id &&
+      !!source.file_id &&
+      source.file_id === node.artifact_id,
+  );
+}
+
 export function target(node: GraphNode, catalog: Catalog) {
+  if (!isResolvedNode(node, catalog)) return link('graph', '', {node: node.id});
   if (catalog.publications?.some((p) => p.node_id === node.id))
     return link('outputs', '', {publication: node.id});
   if (node.kind === 'series')
@@ -291,7 +342,9 @@ export function target(node: GraphNode, catalog: Catalog) {
   if (node.experiment_key) {
     const exp = catalog.experiments.find((e) => e.key === node.experiment_key);
     if (exp) {
-      const ref = files(exp).find((r) => r.file.id === node.artifact_id);
+      const ref = files(exp).find(
+        (r) => r.file.id === node.artifact_id && (!node.run_id || r.run === node.run_id),
+      );
       if (ref) return fileLink(ref);
       if (node.artifact_id)
         return link('experiments', exp.key, {
@@ -382,10 +435,11 @@ export type Tree = {
   name: string;
   path: string;
   children: Map<string, Tree>;
+  entries: Storage['entries'];
   entry?: Storage['entries'][number];
 };
 export function tree(entries: Storage['entries']) {
-  const root: Tree = {name: '', path: '', children: new Map()};
+  const root: Tree = {name: '', path: '', children: new Map(), entries: []};
   for (const entry of entries) {
     let parent = root;
     for (const name of entry.path.split('/').filter(Boolean)) {
@@ -394,10 +448,12 @@ export function tree(entries: Storage['entries']) {
           name,
           path: parent.path ? parent.path + '/' + name : name,
           children: new Map(),
+          entries: [],
         });
       parent = parent.children.get(name)!;
     }
-    parent.entry = entry;
+    parent.entries.push(entry);
+    parent.entry = parent.entries.length === 1 ? entry : undefined;
   }
   return [...root.children.values()];
 }

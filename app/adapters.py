@@ -2,7 +2,7 @@
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +91,8 @@ def _result(root: Path, folder: str, data: Record) -> Record:
         for k in (
             "status",
             "run_id",
+            "missing_artifact_ids",
+            "missing_artifact_paths",
             "interpretation",
             "code_version",
             "git_commit",
@@ -125,6 +127,11 @@ def _result(root: Path, folder: str, data: Record) -> Record:
         }
         for a in data.get("artifacts", [])
     ]
+    if any(
+        Path(p).suffix.lower() in artifacts.IMAGE_TYPES
+        for p in data.get("missing_artifact_paths", [])
+    ):
+        output["missing_images"] = True
     return output
 
 
@@ -135,6 +142,7 @@ class Entry:
     record: Record | None
     issues: list[str]
     references: contract.References
+    fingerprints: dict[str, str] = field(default_factory=dict)
 
 
 def _record(
@@ -153,8 +161,6 @@ def _record(
     if unavailable:
         issues.append(f"{data['experiment_id']} · 선언된 결과 {len(unavailable)}건 없음")
     record = _result(root, folder, data)
-    if any(Path(path).suffix.lower() in artifacts.IMAGE_TYPES for path in unavailable):
-        record["missing_images"] = True
     record.update(
         {
             k: data[k]
@@ -162,6 +168,7 @@ def _record(
                 "project_id",
                 "series_id",
                 "experiment_id",
+                "experiment_uid",
                 "title",
                 "objective",
                 "hypothesis",

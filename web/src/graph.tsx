@@ -1,6 +1,15 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowUpRight, Focus, HardDrive, Minus, Plus, Scan, Search} from 'lucide-react';
-import {change, display, includesAll, kinds, link, target, type GraphNode} from './model.ts';
+import {
+  change,
+  display,
+  includesAll,
+  isResolvedNode,
+  kinds,
+  link,
+  target,
+  type GraphNode,
+} from './model.ts';
 import {Empty, Glyph, Head, Relations, Section, Select, Viewer, usePortal} from './ui.tsx';
 import {layout} from './layout.ts';
 
@@ -38,7 +47,7 @@ export function Graph() {
   );
   const canvas = useRef<SVGSVGElement>(null);
   const id = route.query.get('node');
-  const selected = nodes.find((n) => n.id === id);
+  const selected = nodes.find((n) => n.id === id && isResolvedNode(n, catalog));
   const local = !!selected && route.query.get('local') === '1';
   const focus = local ? selected!.id : '';
   const active = hover || selected?.id;
@@ -338,6 +347,11 @@ export function Graph() {
           <div className="row wrap node-heading">
             <h2>{selected.label}</h2>
             <small>{display(kinds, selected.kind)}</small>
+            {selected.verification && (
+              <span>
+                {selected.verification === 'verified' ? '내용 지문 확인' : '내용 미검증'}
+              </span>
+            )}
             {selected.kind === 'system' && <Viewer url={selected.viewer} />}
             {!detail.startsWith('#/graph') && (
               <a className="button" href={detail}>
@@ -353,6 +367,10 @@ export function Graph() {
           <Section>연결과 백링크</Section>
           <Relations id={selected.id} />
         </>
+      ) : id ? (
+        <p role="status" data-unresolved-node="">
+          미확인 링크 · 이전 순번 또는 사라진 출처입니다. 원장의 인용과 원본을 확인하세요.
+        </p>
       ) : (
         <p className="subtle">
           드래그로 이동하고 휠로 확대합니다. 노드를 선택하면 관련 항목이 강조되고 두 번

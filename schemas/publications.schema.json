@@ -25,11 +25,16 @@
       "properties":{
         "experiment_id":{"$ref":"#/$defs/id"},"project_id":{"$ref":"#/$defs/id"},
         "run_id":{"$ref":"#/$defs/id"},"artifact_id":{"$ref":"#/$defs/id"},
+        "source_id":{"$ref":"#/$defs/id"},
+        "experiment_uid":{"type":"string","pattern":"^[a-f0-9]{32}$"},
+        "sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "table":{"$ref":"#/$defs/text"},
         "figure":{"$ref":"#/$defs/text"},"basis":{"$ref":"#/$defs/text"},
         "view_version":{"$ref":"#/$defs/text"},
         "module_versions":{"type":"object","propertyNames":{"$ref":"#/$defs/id"},"additionalProperties":{"$ref":"#/$defs/text"}}
       },
-      "dependentRequired":{"figure":["artifact_id"]}
+      "dependentRequired":{"figure":["artifact_id"],"table":["artifact_id"],"sha256":["artifact_id"]},
+      "not":{"required":["figure","table"]}
     }
   }
 }

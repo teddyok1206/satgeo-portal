@@ -186,7 +186,10 @@ export function useSection(catalog: Catalog, view: Route, checked: Choice[]) {
   }
   const url = '/api/section?' + params;
   useEffect(() => {
-    if (!catalog.compact) return;
+    if (!catalog.compact) {
+      setActive({source: catalog, url, data: catalog});
+      return;
+    }
     const abort = new AbortController();
     fetch(url, {signal: abort.signal})
       .then((r) => {
@@ -208,6 +211,10 @@ export function useSection(catalog: Catalog, view: Route, checked: Choice[]) {
     return () => abort.abort();
   }, [url, catalog]);
   if (!catalog.compact) return {catalog};
+  // Retain the complete previous section while its replacement is in flight.
+  // Never merge a fresh summary with an older detail or cross workspace boundaries.
+  if (active?.url === url && active.data && active.source.workspace === catalog.workspace)
+    return {catalog: active.data};
   if (active?.source !== catalog || active?.url !== url) return {catalog, loading: true};
   return active.data ? {catalog: active.data} : {catalog, error: true};
 }

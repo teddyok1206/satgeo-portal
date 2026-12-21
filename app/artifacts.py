@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -26,8 +27,33 @@ Record = dict[str, Any]
 
 def identifier(path: str, info: Any) -> str:
     """Bind a handle to the indexed local file revision."""
-    data = f"{path}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
+    data = (
+        f"{path}:{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
+    )
     return hashlib.sha256(data.encode()).hexdigest()[:32]
+
+
+def _verify_after_read(root: Path, item: Record, fd: int) -> None:
+    """Reject in-place edits and path replacements during a descriptor read."""
+    path = item["path"]
+    if any(
+        identifier(path, info) != item["id"] for info in (os.fstat(fd), safe.file_info(root, path))
+    ):
+        raise ValueError("Stale result")
+
+
+def fingerprint(root: Path, item: Record) -> str:
+    """Read only an explicitly pinned, bounded citation, never bulk originals."""
+    path = item["path"]
+    if not safe.allowed(path):
+        raise ValueError("Private file")
+    with safe.opened(root, path) as (fd, info):
+        if identifier(path, info) != item["id"] or info.st_size > IMAGE_LIMIT:
+            raise ValueError("Unverifiable revision")
+        with io.open(fd, "rb", closefd=False) as stream:
+            digest = hashlib.sha256(stream.read(IMAGE_LIMIT + 1)).hexdigest()
+        _verify_after_read(root, item, fd)
+        return digest
 
 
 def describe(root: Path, path: str, title: str = "", kind: str = "") -> Record:
@@ -118,6 +144,7 @@ def preview(root: Path, item: Record) -> Record | tuple[bytes, str]:
             raise ValueError("Stale result")
         with io.open(fd, "rb", closefd=False) as handle:
             data = handle.read(limit + 1)
+        _verify_after_read(root, item, fd)
     suffix = Path(path).suffix.lower()
     truncated = len(data) > limit
     if mode == "image":
@@ -178,6 +205,7 @@ def dimensions(root: Path, item: Record) -> dict[str, int]:
         with io.open(fd, "rb", closefd=False) as handle:
             # Metadata chunks can be large. Unusually long headers have no inspector.
             header = handle.read(256 * 1024)
+        _verify_after_read(root, item, fd)
     with Image.open(io.BytesIO(header), formats=["JPEG", "PNG"]) as image:
         if image.width * image.height > PIXEL_LIMIT:
             raise ValueError("Too many pixels")

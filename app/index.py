@@ -89,7 +89,17 @@ def _collect(
     counts = Counter(e["key"].casefold() for e in experiments)
     issues.extend(f"{k} · 중복 실험 ID {v}건 제외" for k, v in counts.items() if v > 1)
     experiments = [e for e in experiments if counts[e["key"].casefold()] == 1]
-    experiments.sort(key=_latest, reverse=True)
+    owners = lineage.read_owners(root, projects, issues)
+    confirmed = []
+    for exp in experiments:
+        claims = owners.get(exp["project_id"], {})
+        uid = exp.get("experiment_uid", "")
+        reserved = (claims or {}).get(exp["experiment_id"].casefold(), "")
+        if uid != reserved:
+            issues.append(f"{exp['key']} · 실험 예약 원장과 원본 식별자가 달라 제외")
+            continue
+        confirmed.append(exp)
+    experiments = sorted(confirmed, key=_latest, reverse=True)
     # Presentation errors must never revoke a valid research record.
     from app import views
 
@@ -126,7 +136,7 @@ def _collect(
         storage = adapter.storage(root, projects, storage)
     locations.attach(root, storage, experiments, stamp, issues)
     graph = relations.graph(projects, experiments, systems)
-    publications = lineage.attach(root, projects, experiments, graph, issues)
+    publications = lineage.attach(root, projects, experiments, graph, issues, owners, memo)
     return dict(
         indexed_at=stamp,
         projects=projects,

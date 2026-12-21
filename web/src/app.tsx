@@ -41,6 +41,8 @@ import {
   link,
   neighbors,
   result,
+  treeState,
+  provenance,
   route,
   selectRun,
   target,
@@ -227,7 +229,7 @@ function Details({project, exp}: {project?: Project; exp?: Experiment}) {
   const node = catalog.graph.nodes.find((n) => n.id === view.query.get('node'));
   const id = exp ? 'experiment:' + exp.key : project ? 'project:' + project.id : node?.id;
   const run = exp && selectRun(exp, view.query.get('run'));
-  const data = exp && result(exp, run);
+  const data = exp && (!view.query.get('run') || run) && result(exp, run);
   const selected = data?.artifacts.find((a) => a.id === view.query.get('artifact'));
   return (
     <>
@@ -242,21 +244,14 @@ function Details({project, exp}: {project?: Project; exp?: Experiment}) {
               ['상태', <Status value={exp.status} />],
               ['실행 ID', run?.run_id || '미기록'],
               ['실행 상태', run && <Status value={run.status} />],
-              ['코드 버전', data.code_version],
-              ['커밋', data.git_commit],
-              ['환경', data.environment],
+              ['코드 버전', provenance(data, run, 'code_version')],
+              ['커밋', data.git_commit || '미기록'],
+              ['환경', provenance(data, run, 'environment')],
               [
                 '데이터',
                 [...new Set([...exp.datasets, ...(run?.datasets || [])])].join(', '),
               ],
-              [
-                '작업 트리',
-                data.working_tree_dirty === undefined
-                  ? undefined
-                  : data.working_tree_dirty
-                    ? '변경 있음'
-                    : '변경 없음',
-              ],
+              ['작업 트리', <span data-git-state="">{treeState(data)}</span>],
               ['생성', data.created_at && date(data.created_at, true)],
               ['수정', data.updated_at && date(data.updated_at, true)],
             ]}

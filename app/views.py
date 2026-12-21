@@ -276,6 +276,11 @@ def _input(ref: str, accepted: list[str], results: list[Record]) -> str:
         key = ref.removeprefix("artifact://")
         matches = []
         for result in results:
+            if key in result.get("missing_artifact_ids", []) or key in result.get(
+                "missing_artifact_paths", []
+            ):
+                scope = "실행 " + result["run_id"] if "run_id" in result else "실험 공통"
+                raise ValueError(f"{scope} · 선언된 결과 누락. 공통 결과로 대체하지 않습니다.")
             for file in result.get("artifacts", []):
                 if key in (file.get("artifact_id"), file.get("relative_path")):
                     matches.append(file)

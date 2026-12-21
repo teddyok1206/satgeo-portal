@@ -3,9 +3,12 @@ import {ArrowLeftRight, GitCompareArrows} from 'lucide-react';
 import {
   canonical,
   comparison,
+  comparisonImages,
   defaultPair,
   link,
   result,
+  provenance,
+  treeState,
   same,
   selectRun,
   sharedKeys,
@@ -164,22 +167,31 @@ function Picker({side, onChange}: {side: Side; onChange: (next: Choice) => void}
   );
 }
 function Pictures({exp, run, label}: Side) {
-  const [image, setImage] = useState('');
-  const all = result(exp, run).artifacts.filter((f) => f.preview === 'image');
-  const file = all.find((f) => f.id === image) || all[0];
-  if (!file) return <Empty>미리 볼 그림이 없습니다.</Empty>;
+  const all = comparisonImages(exp, run);
+  const [image, setImage] = useState(() => all[0]?.key || '');
+  const selected = all.find((item) => item.key === image);
   return (
     <div>
-      <Select
-        title={'그림 ' + label}
-        value={file.id}
-        options={all.map((f) => [
-          f.id,
-          (run?.artifacts.includes(f) ? run.run_id : '공통') + ' · ' + f.title,
-        ])}
-        select={setImage}
-      />
-      <Figure file={file} key={file.id} />
+      {image && !selected && (
+        <p role="status" className="hint" data-revision-changed="">
+          비교할 그림이 변경되었거나 누락되었습니다. 원본을 다시 확인하세요.
+        </p>
+      )}
+      {all.length ? (
+        <Select
+          title={'그림 ' + label}
+          value={selected?.key || ''}
+          empty={selected ? undefined : '비교할 그림 선택'}
+          options={all.map(({key, scope, file}) => [
+            key,
+            (scope || '공통') + ' · ' + file.title,
+          ])}
+          select={setImage}
+        />
+      ) : (
+        <Empty>미리 볼 그림이 없습니다.</Empty>
+      )}
+      {selected && <Figure file={selected.file} key={selected.key} />}
     </div>
   );
 }
@@ -277,8 +289,8 @@ export function Compare() {
           )}
           <Section>그림 비교</Section>
           <div className="split pictures">
-            <Pictures {...a} />
-            <Pictures {...b} />
+            <Pictures key={JSON.stringify(ca)} {...a} />
+            <Pictures key={JSON.stringify(cb)} {...b} />
           </div>
           <Section>실험 노트</Section>
           <div className="split notes">
@@ -298,6 +310,27 @@ export function Compare() {
                 <p>{s.exp.limitations}</p>
               </div>
             ))}
+          </div>
+          <Section>코드와 환경</Section>
+          <div className="split">
+            {[a, b].map((side) => {
+              const data = result(side.exp, side.run);
+              return (
+                <div key={side.label} data-run-evidence="">
+                  <strong>
+                    {side.label} · {side.run?.run_id || '실험 공통'}
+                  </strong>
+                  <p>
+                    커밋 <code>{data.git_commit || '미기록'}</code> · 작업 트리{' '}
+                    {treeState(data)}
+                  </p>
+                  <p>
+                    코드 {provenance(data, side.run, 'code_version') || '미기록'} · 환경{' '}
+                    {provenance(data, side.run, 'environment') || '미기록'}
+                  </p>
+                </div>
+              );
+            })}
           </div>
           <Section>파라미터 차이</Section>
           {(a.run || b.run) && (

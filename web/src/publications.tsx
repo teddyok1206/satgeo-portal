@@ -8,6 +8,9 @@ type Evidence = {
   file_id?: string;
   artifact_id?: string;
   figure?: string;
+  table?: string;
+  source_node?: string;
+  verification?: 'unverified' | 'verified' | 'mismatch';
   basis?: string;
   view_version?: string;
   module_versions?: Record<string, string>;
@@ -50,7 +53,7 @@ export function Publications({
         p.title,
         p.conference,
         ...(p.funded_projects || []),
-        ...p.sources.flatMap((s) => [s.experiment_id, s.figure, s.artifact_id]),
+        ...p.sources.flatMap((s) => [s.experiment_id, s.figure, s.table, s.artifact_id]),
       ),
   );
   if (!rows.length && !grant) return null;
@@ -80,9 +83,19 @@ export function Publications({
             ))}
           </div>
           {p.sources.map((s, i) => (
-            <div className="evidence" key={i}>
+            <div className="evidence" key={s.source_node || i}>
               <div className="row wrap">
-                {s.figure && <strong>{s.figure}</strong>}
+                {(s.figure || s.table) && <strong>{s.figure || s.table}</strong>}
+                {s.source_node && <GraphLink id={s.source_node} />}
+                {s.artifact_id && (
+                  <small>
+                    {s.verification === 'verified'
+                      ? '내용 지문 확인'
+                      : s.verification === 'mismatch'
+                        ? '지문 불일치 · 연결 보류'
+                        : '내용 미검증'}
+                  </small>
+                )}
                 {s.experiment_key ? (
                   <>
                     <a href={link('experiments', s.experiment_key, {run: s.run_id})}>

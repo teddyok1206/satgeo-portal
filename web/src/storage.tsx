@@ -14,29 +14,33 @@ import {
 } from './ui.tsx';
 
 function Branch({node, open, root = false}: {node: Tree; open: boolean; root?: boolean}) {
-  const project = node.entry?.project_id;
   const row = (
-    <span className="row">
+    <span className="row wrap">
       <Folder />
       <span>{node.name}</span>
-      {project && (
-        <a href={link('projects', project)}>
-          {project}
-          <ArrowUpRight />
-        </a>
+      {node.entries.map(
+        ({project_id: project, dataset_id: dataset, availability, size}, index) => (
+          <span className="row wrap" key={index}>
+            {project && (
+              <a href={link('projects', project)}>
+                {project}
+                <ArrowUpRight />
+              </a>
+            )}
+            {project && dataset && (
+              <a
+                href={link('graph', '', {
+                  node: 'dataset:' + project + '/' + dataset,
+                  local: '1',
+                })}
+              >
+                {dataset} · {availability === 'offline' ? '오프라인' : '실물 미확인'}
+              </a>
+            )}
+            {size != null && <code>{bytes(size)}</code>}
+          </span>
+        ),
       )}
-      {node.entry?.dataset_id && (
-        <a
-          href={link('graph', '', {
-            node: 'dataset:' + project + '/' + node.entry.dataset_id,
-            local: '1',
-          })}
-        >
-          {node.entry.dataset_id} ·{' '}
-          {node.entry.availability === 'offline' ? '오프라인' : '실물 미확인'}
-        </a>
-      )}
-      {node.entry?.size != null && <code>{bytes(node.entry.size)}</code>}
     </span>
   );
   if (!node.children.size) return <div className="leaf">{row}</div>;
@@ -62,7 +66,7 @@ export function StoragePage() {
   const rows = device.entries.filter(
     (item) =>
       (!project || item.project_id === project) &&
-      includesAll(search, item.path, item.project_id),
+      includesAll(search, item.path, item.project_id, item.dataset_id),
   );
   const roots = tree(rows.slice(0, limit));
   return (

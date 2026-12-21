@@ -14,6 +14,8 @@ import {
   kinds,
   link,
   projectNodes,
+  provenance,
+  treeState,
   result,
   selectRun,
   statuses,
@@ -385,6 +387,16 @@ function DataTable({
     </div>
   );
 }
+function RevisionNotice({revision}: {revision: string}) {
+  const [reviewed, setReviewed] = useState(revision);
+  return revision === reviewed ? null : (
+    <p className="hint" data-revision-changed="" role="status">
+      선택한 결과가 변경되었습니다. 그림과 지표의 출처를 다시 확인하세요.{' '}
+      <button onClick={() => setReviewed(revision)}>확인</button>
+    </p>
+  );
+}
+
 export function Detail({experiment: e}: {experiment?: Experiment}) {
   const {route} = usePortal();
   if (!e) return <Empty>등록되지 않은 실험입니다.</Empty>;
@@ -406,6 +418,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
   const figures = refs.filter((r) => r.file.preview === 'image');
   const reports = refs.filter((r) => r.file.kind === 'report');
   const related = 'experiment:' + e.key;
+  const revision = JSON.stringify([data.artifacts.map((f) => f.id), data.metrics]);
   return (
     <>
       <header className="detail-header">
@@ -445,9 +458,15 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           ...extensions,
         ]}
       />
+      <RevisionNotice key={run?.run_id || ''} revision={revision} />
       {view && custom && (
         <VisualTab
-          key={JSON.stringify([e.key, run?.run_id, tab])}
+          key={JSON.stringify([
+            e.key,
+            run?.run_id,
+            tab,
+            custom.panels.map((p) => [p.module, p.inputs, p.version]),
+          ])}
           exp={e}
           run={run}
           tab={custom}
@@ -578,13 +597,14 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           <Facts
             rows={[
               ['실행 ID', run?.run_id || '기록 없음'],
-              ['코드', data.code_version || '—'],
-              ['커밋', data.git_commit],
+              ['코드', provenance(data, run, 'code_version') || '미기록'],
+              ['커밋', data.git_commit || '미기록'],
+              ['작업 트리', treeState(data)],
               [
                 '입력 데이터',
                 [...new Set([...e.datasets, ...(run?.datasets || [])])].join(', '),
               ],
-              ['환경', data.environment],
+              ['환경', provenance(data, run, 'environment') || '미기록'],
               ['생성', date(data.created_at, true)],
               ['수정', date(data.updated_at, true)],
             ]}

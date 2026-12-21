@@ -16,7 +16,7 @@ const api = (id: string) => '/api/artifacts/' + encodeURIComponent(id);
 export function Figure({file, zoom = true}: {file: Artifact; zoom?: boolean}) {
   const [failed, setFailed] = useState(false);
   const [scale, setScale] = useState(0);
-  if (failed) return <Empty>그림을 열 수 없습니다.</Empty>;
+  if (failed) return <Empty>그림을 열 수 없습니다. 결과와 색인을 다시 확인하세요.</Empty>;
   const image = (
     <img src={api(file.id)} alt={file.title} loading="lazy" onError={() => setFailed(true)} />
   );
@@ -189,12 +189,16 @@ export function Content({
   const [raw, setRaw] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
+    setPayload(undefined);
+    setError(false);
     fetch(api(file.id), {signal: abort.signal})
       .then((response) => {
         if (!response.ok) throw Error();
         return response.json();
       })
-      .then(setPayload)
+      .then((response) => {
+        if (!abort.signal.aborted) setPayload(response);
+      })
       .catch(() => {
         if (!abort.signal.aborted) setError(true);
       });
@@ -275,7 +279,7 @@ export function Browser({all, runIds}: {all: Artifact[]; runIds: Set<string>}) {
   if ((id && file?.id !== id) || (filter && !file))
     return (
       <Empty>
-        선택한 파일을 현재 색인에서 찾을 수 없습니다.{' '}
+        선택한 파일을 현재 색인에서 찾을 수 없습니다. 변경된 결과인지 다시 확인하세요.{' '}
         <a href={change(route, {artifact: undefined, kind: undefined})}>결과물 목록 열기</a>
       </Empty>
     );
