@@ -180,6 +180,18 @@ export const kinds: Record<string, string> = {
   artifact: '산출물',
   metric: '지표',
 };
+export const relationLabels: Record<string, string> = {
+  generated_by: '생성 주체',
+  included_in: '포함된 곳',
+  derived_from: '파생 출처',
+  uses: '사용',
+  funded_by: '지원 과제',
+  compares_with: '비교 대상',
+  extends: '확장 대상',
+  submitted_to: '제출처',
+  presented_at: '발표 학회',
+  cites: '인용',
+};
 export function display(map: Record<string, string>, id: string) {
   return Object.hasOwn(map, id.toLowerCase()) ? map[id.toLowerCase()] : id;
 }
@@ -237,11 +249,13 @@ export function browserFiles(exp: Experiment, run: Run | undefined, query: URLSe
   });
   const common = query.get('scope') === 'common' || !query.has('run');
   const owner = common ? undefined : run?.run_id;
+  if (id && query.get('scope') === 'run' && (!query.has('run') || !run))
+    return {entries, index: -1, selected: undefined};
   let index = id
     ? entries.findIndex((item) => item.file.id === id && item.scope === owner)
     : 0;
   // Old links may specify a run as a list filter only.
-  if (index < 0 && !query.has('scope'))
+  if (index < 0 && query.has('run') && !query.has('scope'))
     index = entries.findIndex((item) => item.file.id === id);
   return {entries, index, selected: entries[index]};
 }
@@ -371,14 +385,20 @@ export function target(node: GraphNode, catalog: Catalog) {
   if (node.experiment_key) {
     const exp = catalog.experiments.find((e) => e.key === node.experiment_key);
     if (exp) {
-      const ref = files(exp).find(
-        (r) => r.file.id === node.artifact_id && (!node.run_id || r.run === node.run_id),
-      );
+      // A legacy graph reference may have no producer id. Only an unambiguous
+      // file can identify its run. Publication references carry an exact scope.
+      const refs = files(exp).filter((r) => r.file.id === node.artifact_id);
+      const ref = refs.find((r) => r.run === node.run_id);
       if (ref) return fileLink(ref);
+      const fixed = catalog.publications?.some((p) =>
+        p.sources.some((s) => s.source_node === node.id),
+      );
+      if (!node.run_id && !fixed && refs.length === 1) return fileLink(refs[0]);
       if (node.artifact_id)
         return link('experiments', exp.key, {
           tab: 'results',
           artifact: node.artifact_id,
+          scope: node.run_id ? 'run' : 'common',
           run: node.run_id,
         });
       return link('experiments', exp.key, {

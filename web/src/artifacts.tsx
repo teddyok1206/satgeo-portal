@@ -395,7 +395,7 @@ export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
     file && !selected?.scope
       ? analysis?.entry.views.find((v) => v.artifact === file.id)
       : undefined;
-  const jump = (item: typeof selected) =>
+  const jump = (item: (typeof files)[number]) =>
     change(route, {
       artifact: item.file.id,
       run: item.scope || route.query.get('run') || undefined,

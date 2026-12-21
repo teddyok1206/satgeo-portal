@@ -1,4 +1,4 @@
-import {display, includesAll, kinds, link} from './model.ts';
+import {change, display, includesAll, kinds, link} from './model.ts';
 import {GraphLink, Section, usePortal} from './ui.tsx';
 
 type Evidence = {
@@ -69,7 +69,16 @@ export function Publications({
             (!!route.query.get('publication') && route.query.get('publication') === p.node_id)
           }
         >
-          <summary>
+          <summary
+            onClick={(e) => {
+              if (experiment || !['outputs', 'publications'].includes(route.page)) return;
+              e.preventDefault();
+              location.hash = change(route, {
+                publication:
+                  route.query.get('publication') === p.node_id ? undefined : p.node_id,
+              });
+            }}
+          >
             <small>{display(kinds, p.kind)}</small> {p.title}{' '}
             <small>출처 {p.sources.length}</small>
           </summary>
@@ -102,12 +111,20 @@ export function Publications({
                     <GraphLink id={s.source_node} />
                   ))}
                 {s.artifact_id && (
-                  <small>
-                    {s.verification === 'verified'
-                      ? '내용 지문 확인'
-                      : s.verification === 'mismatch'
-                        ? '지문 불일치 · 연결 보류'
-                        : '내용 미검증'}
+                  <small
+                    className={
+                      s.missing || s.verification === 'mismatch'
+                        ? 'evidence-warning'
+                        : undefined
+                    }
+                  >
+                    {s.missing
+                      ? '원본 누락 · 연결 보류'
+                      : s.verification === 'verified'
+                        ? '내용 지문 확인'
+                        : s.verification === 'mismatch'
+                          ? '지문 불일치 · 연결 보류'
+                          : '내용 미검증'}
                   </small>
                 )}
                 {s.experiment_key ? (
@@ -115,12 +132,13 @@ export function Publications({
                     <a href={link('experiments', s.experiment_key, {run: s.run_id})}>
                       {s.experiment_key} {s.run_id}
                     </a>
-                    {s.file_id && (
+                    {s.file_id && !s.missing && s.verification !== 'mismatch' && (
                       <a
                         href={link('experiments', s.experiment_key, {
                           run: s.run_id,
                           tab: 'results',
                           artifact: s.file_id,
+                          scope: s.run_id ? 'run' : 'common',
                         })}
                       >
                         원본 · {s.artifact_id}

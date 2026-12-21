@@ -1,3 +1,4 @@
+import {Details} from './inspector.tsx';
 import {experimentQuery} from './columns.ts';
 import {defaultSize, minimum, maximum, selectedChoices, type Side} from './panes.ts';
 import {usePanes} from './use-layout.ts';
@@ -38,16 +39,8 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
-  browserFiles,
-  bytes,
   date,
-  display,
-  kinds,
   link,
-  neighbors,
-  result,
-  treeState,
-  provenance,
   route,
   selectRun,
   type Catalog,
@@ -56,17 +49,7 @@ import {
   type Project,
   type Route,
 } from './model.ts';
-import {
-  Context,
-  DeviceList,
-  Empty,
-  Facts,
-  GraphLink,
-  Relations,
-  Section,
-  Status,
-  usePortal,
-} from './ui.tsx';
+import {Context, Empty, usePortal} from './ui.tsx';
 import {Detail, Experiments, Outputs, Overview, ProjectPage} from './research.tsx';
 import {Compare} from './compare.tsx';
 import {Graph} from './graph.tsx';
@@ -262,162 +245,6 @@ function Explorer({
     </>
   );
 }
-/** A run filters the browser but does not own experiment-wide files. */
-function inspectorResult(exp: Experiment, query: URLSearchParams) {
-  const requestedRun = query.get('run');
-  const run = selectRun(exp, requestedRun);
-  if (requestedRun && !run) return;
-  const data = result(exp, run);
-  const file = query.get('artifact');
-  if (!file && query.get('tab') !== 'results') return {data, run};
-
-  const {selected} = browserFiles(exp, run, query);
-  if (!selected?.scope) return {data: exp, selected: selected?.file};
-  return {data, run, selected: selected.file};
-}
-
-function Details({project, exp}: {project?: Project; exp?: Experiment}) {
-  const {catalog, route: view} = usePortal();
-  const node = catalog.graph.nodes.find((n) => n.id === view.query.get('node'));
-  const id = exp ? 'experiment:' + exp.key : project ? 'project:' + project.id : node?.id;
-  const {data, run, selected} = (exp && inspectorResult(exp, view.query)) || {};
-  return (
-    <>
-      <h2 className="inspector-title">속성</h2>
-      {exp && data ? (
-        <>
-          <Facts
-            rows={[
-              ['프로젝트', <a href={link('projects', exp.project_id)}>{exp.project_id}</a>],
-              ['시리즈', exp.series_id],
-              ['실험 ID', <code>{exp.experiment_id}</code>],
-              ['상태', <Status value={exp.status} />],
-              ['실행 ID', run?.run_id || (selected ? '실험 공통' : '미기록')],
-              ['실행 상태', run && <Status value={run.status} />],
-              ['코드 버전', provenance(data, run, 'code_version')],
-              ['커밋', data.git_commit || '미기록'],
-              ['환경', provenance(data, run, 'environment')],
-              [
-                '데이터',
-                [...new Set([...exp.datasets, ...(run?.datasets || [])])].join(', '),
-              ],
-              ['작업 트리', <span data-git-state="">{treeState(data)}</span>],
-              ['생성', data.created_at && date(data.created_at, true)],
-              ['수정', data.updated_at && date(data.updated_at, true)],
-            ]}
-          />
-          {selected && (
-            <>
-              <Section>결과물</Section>
-              <Facts
-                rows={[
-                  ['이름', selected.title],
-                  ['유형', display(kinds, selected.kind)],
-                  ['크기', bytes(selected.size)],
-                  ['수정', date(selected.modified, true)],
-                ]}
-              />
-            </>
-          )}
-          <Section>위치</Section>
-          <code className="filepath">{selected?.path || exp.path}</code>
-        </>
-      ) : project ? (
-        <>
-          <Facts
-            rows={[
-              ['ID', project.id],
-              ['이름', project.title],
-              ['경로', <code>{project.path}</code>],
-            ]}
-          />
-        </>
-      ) : node ? (
-        <Facts
-          rows={[
-            ['유형', display(kinds, node.kind)],
-            ['이름', node.label],
-            ['위치', node.path],
-            ['연결', neighbors(node.id, catalog).length],
-          ]}
-        />
-      ) : (
-        <Facts
-          rows={[
-            ['색인 시각', date(catalog.indexed_at, true)],
-            ['자료', '로컬 원장'],
-            ['연구 자료', '읽기 전용'],
-          ]}
-        />
-      )}
-      {id && (
-        <>
-          <div className="row wrap prop-actions">
-            <GraphLink id={id} />
-            <a
-              className="button"
-              href={link('storage', '', {project: project?.id || node?.project_id})}
-            >
-              <HardDrive />
-              저장 위치
-            </a>
-          </div>
-          <Section>연결과 백링크</Section>
-          <Relations id={id} />
-        </>
-      )}
-      {!id && view.page !== 'storage' && (
-        <>
-          <Section href="#/storage" label="열기">
-            저장공간
-          </Section>
-          <DeviceList />
-        </>
-      )}
-      {view.page === 'storage' && (
-        <>
-          <Section>저장장치</Section>
-          <DeviceList all />
-        </>
-      )}
-      {!id && view.page !== 'storage' && (
-        <>
-          <Section href="#/graph" label="열기">
-            연구 그래프
-          </Section>
-          <div className="quick-links">
-            {catalog.projects.slice(0, 5).map((p) => (
-              <a
-                className="row"
-                key={p.id}
-                href={link('graph', '', {node: 'project:' + p.id, local: '1'})}
-              >
-                <Network />
-                <span className="clip">{p.title}</span>
-                <ChevronRight />
-              </a>
-            ))}
-          </div>
-        </>
-      )}
-      <Section>색인 상태</Section>
-      {catalog.issues.length ? (
-        <details className="issues">
-          <summary>확인할 항목 {catalog.issues.length}건</summary>
-          {catalog.issues.map((issue, i) => (
-            <p key={i}>{issue}</p>
-          ))}
-        </details>
-      ) : (
-        <div className="row subtle">
-          <ShieldCheck />
-          기록된 오류 없음
-        </div>
-      )}
-    </>
-  );
-}
-
 function Workspace({project, exp}: Active) {
   const {route: view} = usePortal();
   switch (view.page) {
@@ -765,7 +592,12 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
             >
               <Resize side="right" value={rightSize} set={panes.resize} />
               <div className="pane-content">
-                <Details exp={exp} project={project} />
+                <Details
+                  key={view.page + '/' + view.id}
+                  exp={exp}
+                  project={project}
+                  visible={right && !focus}
+                />
               </div>
             </aside>
           </div>

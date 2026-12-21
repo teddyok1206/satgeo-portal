@@ -645,6 +645,63 @@ kbd {
   margin-left: auto;
 }
 /* Properties and provenance */
+.technical {
+  margin-top: var(--space-3);
+  border-top: var(--stroke);
+  padding-top: var(--space-2);
+}
+.technical summary {
+  font-size: var(--control-size);
+  font-weight: 500;
+  color: var(--soft);
+  padding-block: var(--space-1);
+}
+.technical summary:hover {
+  color: var(--accent);
+}
+.inspect-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: start;
+}
+.inspect-path summary {
+  overflow-wrap: anywhere;
+}
+.inspect-path button {
+  padding: 4px;
+  min-width: var(--icon-hit);
+  min-height: var(--icon-hit);
+}
+.readout:has(+ .inspect-hint) {
+  margin-bottom: 0;
+  border: none;
+}
+.readout + .inspect-hint,
+.inspect-hint:empty {
+  display: none;
+}
+.readout {
+  border-bottom: var(--stroke);
+  margin: 0 0 12px;
+  padding-bottom: 12px;
+}
+.readout h3,
+.right-pane h3 {
+  font-size: var(--body-size);
+  margin-block: var(--space-1);
+}
+.readout dt {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.citation {
+  border-left: 2px solid var(--border-control);
+  padding: 0 8px;
+  margin-top: var(--space-3);
+  font-size: var(--control-size);
+}
+
 .inspector-title {
   height: var(--toolbar-height);
   display: flex;
@@ -703,7 +760,7 @@ dd a,
   align-items: center;
 }
 .relation-type {
-  font: var(--label-size) var(--mono);
+  font: var(--label-size) var(--sans);
   white-space: nowrap;
   flex-shrink: 0;
   margin-left: auto;
@@ -1400,9 +1457,7 @@ td small {
   border: var(--stroke);
   position: relative;
   margin: 16px 0;
-  background:
-    radial-gradient(#33343c 0.7px, transparent 0.8px) 0 0 / 22px 22px,
-    #191a20;
+  background: var(--panel);
 }
 .graph > svg {
   display: block;
@@ -1420,7 +1475,7 @@ td small {
 }
 .node text {
   font-size: var(--control-size);
-  stroke: #191a20;
+  stroke: var(--panel);
   stroke-width: 4;
   fill: #dcdeec;
   paint-order: stroke;
@@ -1441,13 +1496,24 @@ td small {
   padding: 0;
   width: 32px;
 }
+.node:focus-visible .node-shape circle:first-child {
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+.evidence-warning {
+  color: var(--caution);
+}
 .legend {
-  gap: 10px;
+  overflow: auto hidden;
+  white-space: nowrap;
+  border-top: var(--stroke);
+  gap: 14px;
   padding: 10px 14px;
   color: var(--soft);
   font-size: var(--label-size);
 }
 .legend span {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 4px;

@@ -43,6 +43,7 @@ import {
   display,
   link,
   neighbors,
+  relationLabels,
   newestFirst,
   same,
   statuses,
@@ -296,9 +297,9 @@ export function Pagination({
 export function Facts({rows}: {rows: [string, ReactNode][]}) {
   return (
     <dl>
-      {rows.map(([label, v]) =>
+      {rows.map(([label, v], i) =>
         v !== undefined && v !== '' && v !== null ? (
-          <div key={label}>
+          <div key={label + i}>
             <dt>{label}</dt>
             <dd>{v}</dd>
           </div>
@@ -327,10 +328,10 @@ export function Relations({id, limit = 10}: {id: string; limit?: number}) {
             </a>
             <a
               href={link('graph', '', {node: n.id, local: '1'})}
-              title="연결 노드 보기"
+              title={'연결 노드 보기 · ' + edge.type}
               className="relation-type"
             >
-              {incoming ? '←' : '→'} {edge.type}
+              {incoming ? '←' : '→'} {display(relationLabels, edge.type)}
             </a>
           </div>
         );

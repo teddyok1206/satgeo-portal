@@ -661,9 +661,15 @@ function FileList({list}: {list: FileRef[]}) {
   );
 }
 export function Outputs() {
-  const {catalog, route} = usePortal();
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
+  const {catalog, route, updateQuery} = usePortal();
+  const query = route.query.get('q') || '';
+  const page = Math.max(
+    0,
+    Math.min(999999, Number.parseInt(route.query.get('p') || '0', 10) || 0),
+  );
+  const setPage = (p: number) => {
+    location.hash = change(route, {p: p ? String(p) : undefined});
+  };
   const project = route.query.get('project') || '',
     kind = route.query.get('kind') || '';
   const types = new Set([
@@ -701,8 +707,7 @@ export function Outputs() {
   const remote = useFilePage(catalog, query, project, kind, page, limit);
   const total = catalog.compact ? remote?.total || 0 : list.length;
   function filter(values: Record<string, string>) {
-    setPage(0);
-    location.hash = change(route, values);
+    location.hash = change(route, {...values, p: undefined, publication: undefined});
   }
   const current = Math.min(page, Math.max(0, Math.ceil(total / limit) - 1));
   return (
@@ -713,11 +718,13 @@ export function Outputs() {
           <Search />
           <input
             type="search"
+            aria-label="연구 성과 검색"
             placeholder="결과 파일, 실험 ID 검색"
             value={query}
             onChange={(ev) => {
-              setPage(0);
-              setQuery(ev.target.value);
+              updateQuery?.(
+                change(route, {q: ev.target.value, p: undefined, publication: undefined}),
+              );
             }}
           />
         </label>
@@ -742,16 +749,18 @@ export function Outputs() {
           {nodes.length > 0 && (
             <>
               <Section>연구 관계</Section>
-              {nodes.map((n) => (
-                <a
-                  className="button"
-                  key={n.id}
-                  href={link('graph', '', {node: n.id, local: '1'})}
-                >
-                  <Glyph kind={n.kind} />
-                  {n.label}
-                </a>
-              ))}
+              <div className="row wrap">
+                {nodes.map((n) => (
+                  <a
+                    className="button"
+                    key={n.id}
+                    href={link('graph', '', {node: n.id, local: '1'})}
+                  >
+                    <Glyph kind={n.kind} />
+                    {n.label}
+                  </a>
+                ))}
+              </div>
             </>
           )}
           <Section>

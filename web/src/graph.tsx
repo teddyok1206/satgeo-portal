@@ -9,12 +9,15 @@ import {
   link,
   target,
   projectNodes,
+  relationLabels,
   type GraphNode,
 } from './model.ts';
 import {Empty, Glyph, Head, Relations, Section, Select, Viewer, usePortal} from './ui.tsx';
 import {frameCamera, stableLayout, type Frame, type Position} from './layout.ts';
 import {useMotion} from './motion/provider.tsx';
 import {easeOut} from './motion/transitions.ts';
+import {recall, remember, record} from './preferences.ts';
+import {useSave} from './use-save.ts';
 import {traceProvenance} from './provenance.ts';
 
 const palette: Record<string, string> = {
@@ -250,15 +253,47 @@ export function Graph() {
   const hiddenSteps =
     trace && trace.stages.some(({node}) => !points.some((p) => p.node.id === node.id));
   const fit = () => frameCamera(points, focus);
-  const [view, setView] = useState<Camera>(fit);
+  const scope = catalog.workspace || 'session';
+  const scene = JSON.stringify([focus, filter, project]);
+  const activeScene = useRef(scene);
+  const [view, setView] = useState<Camera>(() => {
+    const stored = recall(scope, 'graph-camera', scene);
+    if (record(stored) && stored.revision === catalog.indexed_at) {
+      const {x, y, z} = stored;
+      if (
+        typeof x === 'number' &&
+        typeof y === 'number' &&
+        typeof z === 'number' &&
+        Number.isFinite(x) &&
+        Number.isFinite(y) &&
+        z > 0 &&
+        z <= 8 &&
+        points.some(
+          (p) => Math.abs((p.x - 450) * z + x) < 450 && Math.abs((p.y - 300) * z + y) < 300,
+        )
+      )
+        return {x, y, z};
+    }
+    return fit();
+  });
+  useSave(scene, view, () =>
+    remember(scope, 'graph-camera', scene, {
+      x: view.x,
+      y: view.y,
+      z: view.z,
+      revision: catalog.indexed_at,
+    }),
+  );
   const travel = onScreen ? motion.duration('extended') : 0;
   const rendered = useCamera(canvas, view, travel);
   useNewNodes(canvas, frame, nodes, travel);
   useLayoutEffect(() => {
+    if (activeScene.current === scene) return;
+    activeScene.current = scene;
     setView({...fit(), fly: true});
     setHover('');
-  }, [focus, filter, project]);
-  const labels = new Set<string>();
+  }, [scene]);
+  const labels = new Map<string, number>();
   const areas: number[][] = [];
   const emphasized = (n: GraphNode) =>
     !active || n.id === active || (trace ? traced(n.id) : neighbors.get(active)?.has(n.id));
@@ -280,19 +315,41 @@ export function Graph() {
   candidates.sort((a, b) => priority(b.node) - priority(a.node));
   for (const {node, x, y} of candidates) {
     const half =
-      Math.min(130, label(node).replace(/[^\x00-\x7f]/g, 'aa').length * 4.3) * labelScale;
+      Math.min(162, label(node).replace(/[^\x00-\x7f]/g, 'aa').length * 4.25) * labelScale;
     const left = (x - 450) * view.z + 450 + view.x;
     const top = (y - 300) * view.z + 300 + view.y;
     if (left < 0 || left > 900 || top < 0 || top > 600) continue;
-    if (
-      areas.some(
-        ([a, b, size]) =>
-          Math.abs(a - left) < half + size + 8 && Math.abs(b - top) < 23 * labelScale,
-      )
-    )
-      continue;
-    labels.add(node.id);
-    areas.push([left, top, half]);
+    const below = radius(node) + 15;
+    const above = -radius(node) - 8;
+    // Prefer the familiar baseline, but avoid placing a label through an adjacent node.
+    const choices = [below, above].filter((offset) => {
+      const baseline = top + offset * labelScale;
+      return (
+        baseline >= 12 * labelScale &&
+        baseline < 600 - 4 * labelScale &&
+        !areas.some(
+          ([a, b, size]) =>
+            Math.abs(a - left) < half + size + 6 && Math.abs(b - baseline) < 18 * labelScale,
+        )
+      );
+    });
+    const offset =
+      choices.find(
+        (d) =>
+          !points.some(
+            (p) =>
+              p.node.id !== node.id &&
+              Math.abs((p.x - x) * view.z) < half + 5 &&
+              Math.abs((p.y - y) * view.z - (d - 4) * labelScale) <
+                radius(p.node) + 7 * labelScale,
+          ),
+      ) ??
+      (node.id === active || node.kind === 'project' || traced(node.id)
+        ? choices[0]
+        : undefined);
+    if (offset === undefined) continue;
+    labels.set(node.id, offset);
+    areas.push([left, top + offset * labelScale, half]);
   }
   function zoom(scale: number, px = 450, py = 300) {
     const current = rendered.current;
@@ -445,6 +502,29 @@ export function Graph() {
       <div className="graph" data-static={!onScreen || (!!trace && !delay)}>
         <svg
           aria-label="연구 관계망"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (
+              e.target !== e.currentTarget ||
+              e.nativeEvent.isComposing ||
+              e.ctrlKey ||
+              e.metaKey ||
+              e.altKey
+            )
+              return;
+            if (e.key === '0') setView({...fit(), fly: true});
+            else if (e.key === '+' || e.key === '=') zoom(1.3);
+            else if (e.key === '-') zoom(1 / 1.3);
+            else if (['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
+              const {x, y, z} = rendered.current;
+              setView({
+                x: x + (e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0),
+                y: y + (e.key === 'ArrowUp' ? 24 : e.key === 'ArrowDown' ? -24 : 0),
+                z,
+              });
+            } else return;
+            e.preventDefault();
+          }}
           ref={canvas}
           viewBox="0 0 900 600"
           onPointerDown={(e) => {
@@ -499,12 +579,12 @@ export function Graph() {
                   x2={b.x}
                   y1={a.y}
                   y2={b.y}
-                  stroke={highlight ? '#b9abf4' : '#77778c'}
-                  opacity={highlight ? 0.9 : active ? 0.12 : 0.45}
+                  stroke={highlight ? 'var(--accent)' : 'var(--graph-edge)'}
+                  opacity={highlight ? 0.95 : active ? 0.2 : 0.85}
                   strokeWidth={highlight ? 1.6 : 1}
                   vectorEffect="non-scaling-stroke"
                 >
-                  <title>{edge.type}</title>
+                  <title>{display(relationLabels, edge.type) + ' · ' + edge.type}</title>
                 </line>
               );
             })}
@@ -528,12 +608,15 @@ export function Graph() {
                 }}
                 onDoubleClick={() => center(node, firstClick.current === node.id)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') select(node);
+                  if (!e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    select(node);
+                  }
                 }}
               >
                 <title>{node.label + ' · ' + display(kinds, node.kind)}</title>
                 <g className="node-shape">
-                  <circle r="12" fill="transparent" />
+                  <circle r={Math.max(12, 12 * labelScale)} fill="transparent" />
                   <circle
                     r={radius(node)}
                     fill={color(node.kind)}
@@ -541,14 +624,18 @@ export function Graph() {
                       emphasized(node) && (!search || matchIds.has(node.id)) ? 1 : 0.23
                     }
                     stroke={
-                      selected === node ? '#fff' : traced(node.id) ? '#b9abf4' : '#20212a'
+                      selected === node
+                        ? '#fff'
+                        : traced(node.id)
+                          ? 'var(--accent)'
+                          : '#20212a'
                     }
                     strokeWidth={selected === node || traced(node.id) ? 2 : 1}
                   />
                   {labels.has(node.id) && (
                     <text
                       transform={`scale(${labelScale})`}
-                      y={radius(node) + 15}
+                      y={labels.get(node.id)}
                       textAnchor="middle"
                     >
                       {label(node)}
@@ -570,7 +657,8 @@ export function Graph() {
             <Scan />
           </button>
         </div>
-        <div className="legend row wrap">
+        <div className="legend row" aria-label="그래프 범례" tabIndex={0}>
+          <span title="그래프 배율">{Math.round(view.z * 100)}%</span>
           {[...new Set(points.map((p) => p.node.kind))].map((kind) => (
             <span key={kind}>
               <svg width="10" height="10">
