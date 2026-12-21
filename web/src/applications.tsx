@@ -25,6 +25,7 @@ import {
   canOpenRequested,
   type OpenRequest,
   duration,
+  frameSandbox,
   matchesFilter,
   serviceFor,
   serviceLabels,
@@ -43,6 +44,19 @@ function stamp(value?: string) {
   if (!value) return missing;
   const time = new Date(value);
   return Number.isFinite(time.valueOf()) ? time.toLocaleString('sv-SE') : value;
+}
+function cycleSummary(cycle: State['cycle']) {
+  if (!cycle) return;
+  const result = {ok: '성공', failed: '실패', pending: '진행 중', unknown: '미확인'};
+  const label = cycle.phase === 'busy' ? '시작' : '최근 완료';
+  return [
+    label + ' ' + stamp(cycle.at),
+    result[cycle.outcome] || missing,
+    '주기 ' + duration(cycle.interval_seconds),
+    cycle.overdue ? '예정 시간 초과' : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 function numeric(value: number | undefined, unit: string) {
   return value == null || !Number.isFinite(value)
@@ -395,7 +409,7 @@ function EmbeddedApp({
       consume();
       void show();
     }
-  }, [request, allowed, state.management?.generation]);
+  }, [request, allowed, state.management?.generation, state.status]);
   return (
     <>
       <LaunchWarning service={service} />
@@ -495,11 +509,7 @@ function EmbeddedApp({
             data-app-frame={app.id}
             title={app.title}
             src={url}
-            sandbox={
-              service?.operational
-                ? 'allow-scripts allow-same-origin allow-downloads allow-forms allow-modals'
-                : 'allow-scripts allow-same-origin'
-            }
+            sandbox={frameSandbox(service)}
             referrerPolicy="no-referrer"
           />
           <small>
@@ -555,6 +565,7 @@ function ApplicationDetail({app}: {app: Application}) {
           key={[
             app.id,
             state.pid,
+            state.management?.generation,
             state.started_at,
             state.port,
             service?.port,
@@ -564,6 +575,7 @@ function ApplicationDetail({app}: {app: Application}) {
             state.embed,
             state.responding,
             service?.url,
+            frameSandbox(service),
             service?.operational && state.responding ? 'live' : state.status,
           ].join('|')}
           {...{app, service, state}}
@@ -585,6 +597,11 @@ function ApplicationDetail({app}: {app: Application}) {
               {bytes(state.memory_bytes)}　 최근 데이터 {stamp(state.updated_at)}
             </small>
           </div>
+          {state.cycle && (
+            <div className="row wrap">
+              <small data-cycle="">백그라운드 작업 · {cycleSummary(state.cycle)}</small>
+            </div>
+          )}
           {state.children?.map((child) => (
             <small key={child.pid}>
               {child.role} · PID {child.pid}　
@@ -829,6 +846,7 @@ function ServiceDetail({service}: {service: Service}) {
           ['마지막 정상 응답', stamp(state.last_healthy)],
           ['수집기 PID', state.child_pid],
           ['최근 데이터 갱신', stamp(state.updated_at)],
+          ['백그라운드 작업', cycleSummary(state.cycle)],
           [
             '계산 엔진',
             state.engine &&

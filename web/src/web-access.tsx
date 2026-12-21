@@ -48,6 +48,7 @@ export function useWebAccess(service: Service | undefined, state: State) {
       service?.id,
       service?.url,
       state.pid,
+      state.management?.generation,
       state.started_at,
       state.verified,
       state.responding,
@@ -71,7 +72,7 @@ export function useWebAccess(service: Service | undefined, state: State) {
           '서버 신원 또는 연결 권한을 재확인할 수 없어 열기를 차단했습니다. 서비스 상태를 다시 확인하세요.',
         );
     }
-    return ok;
+    return ok && !controller.signal.aborted;
   }
   return {
     busy,

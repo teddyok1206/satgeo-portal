@@ -37,6 +37,7 @@ export type Service = {
   warning?: string;
   managed_display?: boolean;
   operational?: boolean;
+  allow_popups?: boolean;
   observation?: 'operational' | 'process' | 'health' | 'display' | 'blocked';
 };
 export type Action = 'start' | 'stop' | 'restart';
@@ -81,6 +82,13 @@ export type State = {
   history: {at: string; cpu_percent?: number; memory_bytes?: number; latency_ms?: number}[];
   errors: string[];
   updated_at?: string;
+  cycle?: {
+    phase: 'busy' | 'idle';
+    at: string;
+    interval_seconds: number;
+    outcome: 'ok' | 'failed' | 'pending' | 'unknown';
+    overdue: boolean;
+  };
   engine?: 'ready' | 'unavailable' | 'starting';
   children?: {role: string; pid: number}[];
   last_message_at?: string;
@@ -168,11 +176,26 @@ export function counts(data: ServicesResponse) {
 export function expiry(service: Service, state: State) {
   return Date.parse(state.checked_at) + Math.max(90, service.interval * 2) * 1000;
 }
+export function freshSample(service: Service, state: State, now: number) {
+  const checked = Date.parse(state.checked_at);
+  return !state.stale && checked <= now + 5000 && now < expiry(service, state);
+}
+
+/** A signed automatic-start choice can always be revoked after a fresh status check. */
+export function canSetAutomatic(service: Service, state: State, now: number) {
+  if (!service.operational || !freshSample(service, state, now)) return false;
+  const management = state.management;
+  return management?.automatic === true || (!!management?.generation && !management.blocked);
+}
+
 export function expireObservations(data: ServicesResponse, now: number) {
   const states = {...data.states};
   for (const s of data.services) {
     const state = stateFor(data, s.id);
-    if ((state.status !== 'unknown' || state.verified) && expiry(s, state) <= now)
+    if (
+      (state.status !== 'unknown' || state.verified || state.management) &&
+      !freshSample(s, state, now)
+    )
       states[s.id] = {
         ...unknown,
         checked_at: state.checked_at,
@@ -185,11 +208,41 @@ export function expireObservations(data: ServicesResponse, now: number) {
   }
   return {...data, states};
 }
+/** Preserve newer individual checks without losing other services' updates. */
+export function mergeSnapshot(
+  previous: ServicesResponse,
+  snapshot: ServicesResponse,
+  completed: ReadonlySet<string>,
+  now: number,
+) {
+  const states = {...snapshot.states};
+  if (previous.build === snapshot.build) {
+    for (const service of snapshot.services) {
+      if (!completed.has(service.id)) continue;
+      const old = previous.services.find((s) => s.id === service.id);
+      if (!old || JSON.stringify(old) !== JSON.stringify(service)) continue;
+      const checked = stateFor(previous, service.id);
+      const incoming = stateFor(snapshot, service.id);
+      if (!(Date.parse(incoming.checked_at) > Date.parse(checked.checked_at))) {
+        states[service.id] = checked;
+      }
+    }
+  }
+  return expireObservations({...snapshot, states}, now);
+}
+
 /** An app must refer back to the same registry entry. Never use producer URL strings. */
 export function serviceFor(data: ServicesResponse, app: Application) {
   return data.services.find(
     (s) => s.id === app.service_id && s.application_id === app.id && s.type === 'web',
   );
+}
+/** Popup windows inherit the originating frame's sandbox, including navigation limits. */
+export function frameSandbox(service?: Service) {
+  const base = 'allow-scripts allow-same-origin';
+  if (service?.operational !== true) return base;
+  const live = base + ' allow-downloads allow-forms allow-modals';
+  return service.allow_popups === true ? live + ' allow-popups' : live;
 }
 export function verifiedUrl(service: Service | undefined, state: State) {
   if (
@@ -208,19 +261,16 @@ export function verifiedUrl(service: Service | undefined, state: State) {
     typeof state.started_at !== 'number' ||
     !Number.isFinite(state.started_at) ||
     state.started_at <= 0 ||
-    (service.operational && !state.management?.owned) ||
+    (service.operational &&
+      (state.management?.owned !== true ||
+        typeof state.management.generation !== 'string' ||
+        !state.management.generation)) ||
     (state.status !== 'running' &&
       !(service.operational && ['starting', 'degraded'].includes(state.status))) ||
     state.responding !== true
   )
     return;
-  const time = Date.parse(state.checked_at);
-  if (
-    !Number.isFinite(time) ||
-    time > Date.now() + 5000 ||
-    Date.now() >= expiry(service, state)
-  )
-    return;
+  if (!freshSample(service, state, Date.now())) return;
   const href = viewerUrl(service.url);
   if (!href || !service.host || !service.port) return;
   const parsed = new URL(href);
@@ -348,6 +398,7 @@ export async function verifyNavigation(
       current.pid === previous.pid &&
       current.started_at === previous.started_at &&
       current.port === previous.port &&
+      current.management?.generation === previous.management?.generation &&
       verifiedUrl(service, current) === expected &&
       (!embed ||
         (service.capabilities.includes('embed') &&

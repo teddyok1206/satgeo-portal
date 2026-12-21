@@ -329,6 +329,7 @@ class Monitor:
         self._services = {s["id"]: deepcopy(s) for s in services}
         self._states: dict[str, Record] = {}
         self._expires: dict[str, float] = {}
+        self._sampled_at: dict[str, float] = {}
         self._pending: dict[str, asyncio.Task[None]] = {}
         self._processes: dict[str, tuple[int, float]] = {}
 
@@ -411,12 +412,19 @@ class Monitor:
         result["errors"] = recent[:ERROR_LIMIT]
         self._states[sid] = result
         self._expires[sid] = time.monotonic() + service["interval"]
+        self._sampled_at[sid] = time.time()
+
+    def _fresh(self, sid: str) -> bool:
+        """Expire on sleep or a clock rollback even when uptime hardly advanced."""
+        elapsed = time.time() - self._sampled_at.get(sid, 0)
+        interval = self._services[sid]["interval"]
+        return 0 <= elapsed < interval and time.monotonic() < self._expires.get(sid, 0)
 
     async def _refresh(self, sid: str, force: bool) -> None:
         """Join an active check even if the last cached response has not expired."""
         task = self._pending.get(sid)
         if task is None or task.done():
-            if not force and time.monotonic() < self._expires.get(sid, 0):
+            if not force and self._fresh(sid):
                 return
             task = asyncio.create_task(self._sample(self._services[sid]))
             self._pending[sid] = task
@@ -456,7 +464,7 @@ class Monitor:
             if (
                 self._states.get(sid) is not originals[sid]
                 or current != actions
-                or time.monotonic() >= self._expires.get(sid, 0)
+                or not self._fresh(sid)
             ):
                 # A cached sample may lose actions. Only a fresh probe can add them.
                 actions["actions"] = []

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import os
-import time
 from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
@@ -41,7 +40,7 @@ class Observer(monitor.Monitor):
         results = await self.cached()
         for sid, state in results.items():
             # Never keep an old successful health sample marked as current.
-            if time.monotonic() >= self._expires.get(sid, 0):
+            if not self._fresh(sid):
                 results[sid] = dict(
                     status="unknown",
                     verified=False,

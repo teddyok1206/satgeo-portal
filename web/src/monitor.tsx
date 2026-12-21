@@ -13,6 +13,7 @@ import {
   shouldPoll,
   expiry,
   expireObservations,
+  mergeSnapshot,
   stateFor,
   unknown,
   type Service,
@@ -61,7 +62,7 @@ export function MonitorProvider({children}: {children: ReactNode}) {
   const initialized = useRef(false);
   const activeChecks = useRef(new Set<string>());
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
-  const revision = useRef(0);
+  const duringSnapshot = useRef<Set<string> | null>(null);
   const readOnly = useRef(false);
   // A list refresh must never trigger checks against the registered applications.
   const check = useCallback(async (service: Service) => {
@@ -88,9 +89,14 @@ export function MonitorProvider({children}: {children: ReactNode}) {
     } catch {
       state = {...unknown, error: '개별 확인에 실패했습니다. 연결 상태를 다시 확인하세요.'};
     }
-    // Discard any older in-flight registry snapshot, even after a failed check.
-    revision.current++;
-    setData((old) => ({...old, states: {...old.states, [id]: state}}));
+    duringSnapshot.current?.add(id);
+    setData((old) => {
+      const registration = old.services.find((s) => s.id === id);
+      if (JSON.stringify(service) !== JSON.stringify(registration)) return old;
+      const previous = stateFor(old, id);
+      if (Date.parse(previous.checked_at) > Date.parse(state.checked_at)) return old;
+      return expireObservations({...old, states: {...old.states, [id]: state}}, Date.now());
+    });
     activeChecks.current.delete(id);
     setChecking(new Set(activeChecks.current));
   }, []);
@@ -107,7 +113,8 @@ export function MonitorProvider({children}: {children: ReactNode}) {
     const times = data.services.flatMap((s) => {
       const state = stateFor(data, s.id);
       const timeout = expiry(s, state);
-      return (state.status !== 'unknown' || state.verified) && Number.isFinite(timeout)
+      return (state.status !== 'unknown' || state.verified || state.management) &&
+        Number.isFinite(timeout)
         ? [timeout]
         : [];
     });
@@ -135,7 +142,8 @@ export function MonitorProvider({children}: {children: ReactNode}) {
       const timeout = window.setTimeout(() => controller?.abort(), 6500);
       if (force) setPending(true);
       try {
-        const before = revision.current;
+        const completed = new Set<string>();
+        duringSnapshot.current = completed;
         const response = await fetch(
           '/api/services' + (force && !readOnly.current ? '?refresh=true' : ''),
           {
@@ -146,10 +154,10 @@ export function MonitorProvider({children}: {children: ReactNode}) {
         if (!response.ok) throw Error();
         const payload: ServicesResponse = await response.json();
         if (!validResponse(payload)) throw Error();
-        if (active && before === revision.current) {
+        if (active) {
           readOnly.current =
             !!payload.observation && !payload.services.some((s) => s.operational);
-          setData(expireObservations(payload, Date.now()));
+          setData((old) => mergeSnapshot(old, payload, completed, Date.now()));
           setFailed(false);
         }
       } catch {
@@ -161,21 +169,32 @@ export function MonitorProvider({children}: {children: ReactNode}) {
         window.clearTimeout(timeout);
         controller = undefined;
         if (active) {
+          duringSnapshot.current = null;
           setPending(false);
           if (!document.hidden && poll) timer = window.setTimeout(() => query(), poll * 1000);
         }
       }
     }
     refresh.current = () => query(true);
+    // Background timers can pause during sleep. Expire on resume even in manual mode.
+    const expire = () => setData((old) => expireObservations(old, Date.now()));
     const visibility = () => {
       if (document.hidden) window.clearTimeout(timer);
-      else query();
+      else {
+        expire();
+        void query();
+      }
     };
+    window.addEventListener('pageshow', expire);
+    window.addEventListener('focus', expire);
     document.addEventListener('visibilitychange', visibility);
     if (poll || !initialized.current) query();
     else setPending(false);
     return () => {
       active = false;
+      duringSnapshot.current = null;
+      window.removeEventListener('pageshow', expire);
+      window.removeEventListener('focus', expire);
       controller?.abort();
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', visibility);

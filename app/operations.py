@@ -22,6 +22,36 @@ from app import artifacts, control, management, monitor, safe
 Record = dict[str, Any]
 ACTIONS = ("start", "stop", "restart")
 AUTOMATION = ("enable", "disable")
+EVENTS = {"ENABLE", "DISABLE", "STARTING", "STOPPING", "RESTART", "FAILED", "ACCEPTED"}
+
+
+def cycle_summary(value: object) -> Record | None:
+    """Return only public, validated fields of a periodic worker observation."""
+    if not isinstance(value, dict):
+        return None
+    phase = value.get("phase")
+    outcome = value.get("outcome")
+    interval = value.get("interval_seconds")
+    when = value.get("at")
+    if (
+        phase not in ("idle", "busy")
+        or outcome not in ("ok", "failed", "pending", "unknown")
+        or type(interval) is not int
+        or not 0 < interval <= 86400
+        or type(value.get("overdue")) is not bool
+        or not isinstance(when, str)
+    ):
+        return None
+    try:
+        stamp = datetime.fromisoformat(when)
+        if stamp.tzinfo is None:
+            return None
+        at = stamp.astimezone(UTC).isoformat(timespec="seconds")
+    except (ValueError, OverflowError):
+        return None
+    return dict(
+        phase=phase, at=at, interval_seconds=interval, outcome=outcome, overdue=value["overdue"]
+    )
 
 
 def confirmed_actions(sample: Record) -> list[str]:
@@ -84,6 +114,7 @@ class Operations(monitor.Monitor):
         self.specs = specs
         self.logs: dict[str, list[str]] = {}
         self.dialog = asyncio.Lock()
+        self._draining: dict[tuple[str, bool], subprocess.Popen[bytes]] = {}
         approved = []
         for entry in roster["services"]:
             sid = entry["id"]
@@ -106,6 +137,7 @@ class Operations(monitor.Monitor):
                 interval=10,
                 timeout=5,
                 operational=True,
+                allow_popups=specs[sid].get("allow_popups") is True,
             )
             for cap in ("open", "embed"):
                 if cap not in entry["capabilities"]:
@@ -123,11 +155,18 @@ class Operations(monitor.Monitor):
         try:
             choice = management.read(self.folder, sid + ".automatic.json")
             return choice.get("enabled") is True and choice.get("policy") == self._receipt(sid)
-        except (OSError, ValueError, management.Denied):
+        except (OSError, ValueError, RecursionError, management.Denied):
             return False
 
     def _invoke(self, sid: str, action: str, generation: str = "") -> Record:
         """Run only the installed local driver, never a user-defined script or shell."""
+        # A hung launcher must not accumulate a new process and reaper on every poll.
+        slot = (sid, action == "status")
+        previous = self._draining.get(slot)
+        if previous is not None:
+            if previous.poll() is None:
+                raise management.Denied("이전 실행기 응답 대기 중입니다.")
+            self._draining.pop(slot, None)
         spec = self.specs[sid]
         entry = spec["entry"]
         if not re.fullmatch(r"live/[a-z0-9_-]+\.py", entry) or entry not in spec["files"]:
@@ -164,6 +203,7 @@ class Operations(monitor.Monitor):
             out, _ = proc.communicate(timeout=4 if action == "status" else 110)
         except subprocess.TimeoutExpired as exc:
             # Never send a forced termination signal into a service group.
+            self._draining[slot] = proc
             threading.Thread(target=proc.communicate, daemon=True).start()
             raise management.Denied("실행기 응답 지연 · 상태 재확인 필요") from exc
         if len(out) > 65536 or proc.returncode != 0:
@@ -219,7 +259,7 @@ class Operations(monitor.Monitor):
             )
             if not proc.is_running() or monitor._listener(service["port"], 1) != listener:
                 raise monitor._Unverified("상태 확인 중 실행 세대가 바뀌었습니다.")
-            self._processes[sid] = (listener, proc.create_time())
+
         elif status != "stopped":
             actions = []
         if type(state.get("jobs")) is int and state["jobs"] >= 0:
@@ -234,7 +274,9 @@ class Operations(monitor.Monitor):
                 for child in state["children"][:12]
                 if type(child.get("pid")) is int
             ]
-        self.logs[sid] = [
+        if cycle := cycle_summary(state.get("cycle")):
+            result["cycle"] = cycle
+        result["_lines"] = [
             safe.redact(line[:250]) for line in state.get("logs", [])[-25:] if isinstance(line, str)
         ]
         result.update(
@@ -253,7 +295,16 @@ class Operations(monitor.Monitor):
 
     async def _probe(self, service: Record) -> Record:
         try:
-            return await asyncio.to_thread(self._read, service)
+            # Only publish completed results on the event loop. A timed-out
+            # worker thread may finish after a subsequent successful sample.
+            result = await asyncio.to_thread(self._read, service)
+            sid = service["id"]
+            self.logs[sid] = result.pop("_lines", [])
+            if result.get("verified"):
+                self._processes[sid] = (result["pid"], result["started_at"])
+            elif result["status"] == "stopped":
+                self._processes.pop(sid, None)
+            return result
         except management.Denied as exc:
             raise monitor._Unverified(str(exc)) from exc
 
@@ -262,7 +313,17 @@ class Operations(monitor.Monitor):
         last = self._states.get(sid, {}).get("last_healthy")
         await super()._sample(service)
         current = self._states[sid]
-        if current.get("verified") and current.get("responding"):
+        if "management" not in current:
+            self.logs.pop(sid, None)
+            current["management"] = dict(
+                owned=False,
+                backend="로컬 실행기",
+                policy="on_demand",
+                automatic=self.enabled(sid),
+                actions=[],
+                reason="상태 미확인 · 실행 제어 보류",
+            )
+        if current.get("verified") and current.get("responding") and current["status"] == "running":
             last = current["checked_at"]
         if last:
             current["last_healthy"] = last
@@ -273,24 +334,46 @@ class Operations(monitor.Monitor):
 
     def _history(self, sid: str) -> list[Record]:
         try:
-            return list(management.read(self.folder, sid + ".events.json")["events"])[-40:]
-        except (OSError, ValueError, KeyError, TypeError):
+            events = management.read(self.folder, sid + ".events.json")["events"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return []
+        if not isinstance(events, list):
+            return []
+        return [
+            {"at": item["at"], "event": item["event"]}
+            for item in events[-40:]
+            if isinstance(item, dict)
+            and isinstance(item.get("event"), str)
+            and item["event"] in EVENTS
+            and isinstance(item.get("at"), str)
+            and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", item["at"])
+        ]
 
     def _note(self, sid: str, event: str) -> None:
         rows = self._history(sid)
         rows.append({"event": event, "at": datetime.now(UTC).isoformat(timespec="seconds")})
         management.save(self.folder, sid + ".events.json", dict(events=rows[-40:]))
 
+    async def _control_sample(self, sid: str) -> Record:
+        """Do not authorize or acknowledge a command from a poll begun earlier."""
+        pending = self._pending.get(sid)
+        if pending and not pending.done():
+            await asyncio.shield(pending)
+        return await self.recheck(sid)
+
     async def operate(
         self, sid: str, action: str, generation: str, request: Request | None = None
     ) -> Record:
         """Re-read identity and admission immediately before the driver's own check."""
         with management.locked(self.folder, sid + ".operation"):
-            current = await self.recheck(sid)
-            auth = current.get("management", {})
-            if not generation or auth.get("generation") != generation:
-                raise management.Denied("실행 세대가 달라졌습니다. 상태를 새로 확인하세요.")
+            # Revocation only affects the local startup preference. Never require
+            # a working target, or a current process generation, to opt out.
+            auth: Record = {}
+            if action != "disable":
+                current = await self._control_sample(sid)
+                auth = current.get("management", {})
+                if not generation or auth.get("generation") != generation:
+                    raise management.Denied("실행 세대가 달라졌습니다. 상태를 새로 확인하세요.")
             if request is not None:
                 control._guard(request, self.local, self.root)
             elif action != "start" or not self.enabled(sid):
@@ -314,7 +397,7 @@ class Operations(monitor.Monitor):
                     self._note(sid, "FAILED")
                     raise
                 self._note(sid, "ACCEPTED")
-            return await self.recheck(sid)
+            return await self._control_sample(sid)
 
     async def startup(self) -> None:
         """Start opted-in apps once at portal startup, never on page refresh."""

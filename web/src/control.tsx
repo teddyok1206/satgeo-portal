@@ -1,6 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {History, Lock, Play, RotateCcw, Square} from 'lucide-react';
-import {type Action, type Service, type State} from './services.ts';
+import {
+  canSetAutomatic,
+  freshSample,
+  type Action,
+  type Service,
+  type State,
+} from './services.ts';
 import {useMonitor} from './monitor.tsx';
 
 const policyLabels: Record<string, string> = {
@@ -40,6 +46,8 @@ export function Controls({
 }) {
   const {retry, failed, check} = useMonitor();
   const management = state.management;
+  const automatic = canSetAutomatic(service, state, Date.now());
+  const actions = management?.blocked ? [] : management?.actions;
   const openOnDemand =
     requestOpen &&
     management?.policy === 'on_demand' &&
@@ -51,6 +59,8 @@ export function Controls({
   const [unlocked, setUnlocked] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const session = useRef('');
+  const approval = useRef<AbortController | null>(null);
+  useEffect(() => () => approval.current?.abort(), []);
   const endpoint = '/api/control/' + encodeURIComponent(service.id);
   const refresh = useRef(retry);
   refresh.current =
@@ -67,12 +77,23 @@ export function Controls({
   }, [unlocked]);
   useEffect(() => {
     if (!management?.owned || !['starting', 'stopping'].includes(state.status)) return;
-    const timer = window.setTimeout(() => refresh.current(), 1400);
-    return () => window.clearTimeout(timer);
+    const refreshVisible = () => {
+      if (!document.hidden) refresh.current();
+    };
+    const timer = window.setTimeout(refreshVisible, 1400);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
   }, [state, management]);
   async function healthLog() {
     try {
-      const response = await fetch(endpoint + '/log', {cache: 'no-store', redirect: 'error'});
+      const response = await fetch(endpoint + '/log', {
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(6500),
+      });
       if (!response.ok) throw Error();
       const data: {lines: string[]} = await response.json();
       setLines(data.lines.slice(-30).reverse());
@@ -82,7 +103,11 @@ export function Controls({
   }
   async function history() {
     try {
-      const response = await fetch(endpoint, {cache: 'no-store', redirect: 'error'});
+      const response = await fetch(endpoint, {
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(6500),
+      });
       if (!response.ok) throw Error();
       const data: {events: Event[]} = await response.json();
       setEvents(data.events.slice(-20).reverse());
@@ -93,7 +118,7 @@ export function Controls({
   async function run(action: Command) {
     if (!management || pending || failed) return;
     const policy = action === 'enable' || action === 'disable';
-    if (policy ? !service.operational : !management.actions?.includes(action)) return;
+    if (policy ? !automatic : !actions?.includes(action)) return;
     let value = session.current || input.current?.value.trim();
     if (!value && !service.operational) {
       setMessage('터미널에서 ./portal control-key 를 실행하고 인증 코드를 입력하세요.');
@@ -125,22 +150,32 @@ export function Controls({
     try {
       if (!value) {
         setMessage('Mac 확인 창에서 승인해 주세요.');
-        const approval = await fetch('/api/control/authorize', {
+        // Leaving this control surface must not issue a command on a late approval.
+        const controller = new AbortController();
+        approval.current = controller;
+        const response = await fetch('/api/control/authorize', {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(55000)]),
           method: 'POST',
           headers: {'X-Portal-Consent': 'local'},
           redirect: 'error',
           cache: 'no-store',
         });
-        if (!approval.ok) {
+        if (!response.ok) {
           setMessage(
             'Mac 승인을 받지 못했습니다. 터미널의 ./portal control-key 코드도 사용할 수 있습니다.',
           );
           return;
         }
-        value = (await approval.json()).capability as string;
+        value = (await response.json()).capability as string;
+        if (controller.signal.aborted) return;
         setMessage('');
       }
+      if (!freshSample(service, state, Date.now())) {
+        setMessage('확인 시간이 만료되었습니다. 상태를 확인하고 다시 요청하세요.');
+        return;
+      }
       const response = await fetch(endpoint + '/' + action, {
+        signal: AbortSignal.timeout(130000),
         method: 'POST',
         cache: 'no-store',
         redirect: 'error',
@@ -186,11 +221,12 @@ export function Controls({
       setMessage('연결을 확인할 수 없습니다. 다시 요청하기 전에 상태를 확인하세요.');
     } finally {
       setPending(undefined);
-      refresh.current();
+      if (!approval.current?.signal.aborted) refresh.current();
+      approval.current = null;
     }
   }
   if (!management) return null;
-  if (management.blocked)
+  if (management.blocked && !automatic)
     return (
       <p className="hint">
         {management.reason ||
@@ -208,12 +244,12 @@ export function Controls({
       </div>
       <div className="row wrap">
         {unlocked ? (
-          <button onClick={clear}>
+          <button onClick={clear} disabled={!!pending}>
             <Lock />
             제어 잠금
           </button>
         ) : (
-          (!!management.actions?.length || service.operational) && (
+          (!!actions?.length || automatic) && (
             <input
               ref={input}
               data-control-key=""
@@ -225,7 +261,7 @@ export function Controls({
             />
           )
         )}
-        {management.actions?.map((action) => (
+        {actions?.map((action) => (
           <button
             key={action}
             data-control={action}
@@ -245,7 +281,7 @@ export function Controls({
                   : '재시작'}
           </button>
         ))}
-        {service.operational && management.generation && (
+        {automatic && (
           <button
             data-automatic={management.automatic ? 'on' : 'off'}
             disabled={!!pending || failed}
@@ -269,7 +305,7 @@ export function Controls({
           {events ? '이력 닫기' : '실행 이력'}
         </button>
       </div>
-      {!unlocked && (!!management.actions?.length || service.operational) && (
+      {!unlocked && (!!actions?.length || automatic) && (
         <small>
           {service.operational
             ? '원하는 동작을 누른 뒤 Mac에서 승인하세요. 또는 '

@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import {
   approvedViewer,
   applicationPath,
+  canSetAutomatic,
   counts,
+  mergeSnapshot,
   duration,
   expireObservations,
+  frameSandbox,
   matchesFilter,
   serviceFor,
   stateFor,
@@ -177,10 +180,113 @@ test('manual service polling is silent on visibility return and after retries', 
 test('operational UI requires a verified owner and responsive web listener independently of engine state', () => {
   const live = {...service, observation: 'operational', operational: true};
   for (const status of ['starting', 'running', 'degraded']) {
-    const open = {...state, status, management: {owned: true}};
+    const open = {...state, status, management: {owned: true, generation: 'a'}};
     assert.equal(verifiedUrl(live, open), service.url);
-    assert.equal(verifiedUrl(live, {...open, management: {owned: false}}), undefined);
+    assert.equal(
+      verifiedUrl(live, {...open, management: {owned: false, generation: 'a'}}),
+      undefined,
+    );
+    assert.equal(verifiedUrl(live, {...open, management: {owned: true}}), undefined);
     assert.equal(verifiedUrl(live, {...open, responding: false}), undefined);
     assert.equal(verifiedUrl(live, {...open, status: 'stopped'}), undefined);
+  }
+});
+
+test('a changed launch generation cannot inherit a pending navigation', async () => {
+  const live = {...service, observation: 'operational', operational: true};
+  const current = {...state, embed: 'allowed', management: {owned: true, generation: 'a'}};
+  const verify = (generation) =>
+    verifyNavigation(live, current, true, new AbortController().signal, async () => ({
+      ok: true,
+      json: async () => ({...current, management: {owned: true, generation}}),
+    }));
+  assert.equal(await verify('a'), true);
+  assert.equal(await verify('b'), false);
+  assert.equal(await verify(undefined), false);
+});
+
+test('invalid clocks, expired service checks and sleep cannot preserve active controls', () => {
+  const now = Date.now();
+  for (const checked_at of [
+    'invalid',
+    new Date(now + 6000).toISOString(),
+    new Date(now - 95000).toISOString(),
+  ]) {
+    const stale = {...state, checked_at, management: {actions: ['restart']}};
+    const expired = expireObservations({...data, states: {example: stale}}, now);
+    assert.equal(expired.states.example.status, 'unknown');
+    assert.equal(expired.states.example.management, undefined);
+    assert.equal(expired.states.example.stale, true);
+  }
+});
+
+test('a simultaneous individual check cannot suppress other services or change a new registry', () => {
+  const now = Date.now();
+  const second = {...service, id: 'another'};
+  const snapshot = {
+    ...data,
+    services: [service, second],
+    states: {example: state, another: {...state, pid: 5}},
+  };
+  const checked = {...unknown, error: 'verification failed'};
+  const old = {...data, states: {example: checked}};
+  const recent = new Set(['example']);
+  const merged = mergeSnapshot(old, snapshot, recent, now);
+  assert.equal(merged.states.example, checked);
+  assert.equal(merged.states.another.pid, 5);
+  assert.equal(
+    mergeSnapshot(old, {...snapshot, build: 'new'}, recent, now).states.example,
+    state,
+  );
+  assert.equal(
+    mergeSnapshot(old, {...snapshot, services: [{...service, url: 'changed'}]}, recent, now)
+      .states.example,
+    state,
+  );
+  const earlier = {...unknown, checked_at: new Date(now - 30000).toISOString()};
+  assert.equal(
+    mergeSnapshot({...old, states: {example: earlier}}, snapshot, recent, now).states.example,
+    state,
+  );
+});
+
+test('an unavailable service can revoke automatic startup but cannot enable it', () => {
+  const now = Date.now();
+  const live = {...service, operational: true};
+  const result = {
+    ...unknown,
+    checked_at: new Date(now).toISOString(),
+    management: {actions: [], automatic: true},
+  };
+  assert.equal(canSetAutomatic(live, result, now), true);
+  assert.equal(canSetAutomatic(service, result, now), false);
+  assert.equal(canSetAutomatic(live, result, now + 100000), false);
+  assert.equal(
+    canSetAutomatic(live, {...result, management: {automatic: false}}, now),
+    false,
+  );
+  assert.equal(
+    canSetAutomatic(
+      live,
+      {...result, management: {automatic: false, generation: 'idle'}},
+      now,
+    ),
+    true,
+  );
+});
+
+test('only an explicitly authorized operational app may open sandboxed popups', () => {
+  const live = {...service, operational: true};
+  const granted = frameSandbox({...live, allow_popups: true});
+  assert.equal(granted, frameSandbox(live) + ' allow-popups');
+  assert.equal(granted.includes('allow-popups-to-escape-sandbox'), false);
+  for (const sample of [
+    undefined,
+    service,
+    live,
+    {...service, allow_popups: true},
+    {...live, allow_popups: 'true'},
+  ]) {
+    assert.equal(frameSandbox(sample).includes('allow-popups'), false);
   }
 });
