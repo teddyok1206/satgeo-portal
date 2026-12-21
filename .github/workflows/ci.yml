@@ -1,0 +1,41 @@
+name: Portal checks
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: ""
+          auto-activate-base: false
+          auto-update-conda: false
+      - name: Install with a synthetic workspace
+        run: ./setup.sh --demo
+      - name: Check code, types, schemas, tests and repository boundaries
+        run: make check
+      - name: Verify the lock and local index
+        run: |
+          ./scripts/environment.sh verify
+          ./portal reindex
+          git diff --exit-code
