@@ -128,7 +128,9 @@ def _image(data: bytes, suffix: str) -> tuple[bytes, str]:
             raise ValueError("Too many pixels")
         image.thumbnail((2800, 2800))
         output = io.BytesIO()
-        image.convert("RGBA" if image.mode == "RGBA" else "RGB").save(output, format="PNG")
+        # Grayscale alpha and palette transparency often mark unobserved pixels.
+        mode = "RGBA" if image.has_transparency_data else "RGB"
+        image.convert(mode).save(output, format="PNG")
         return output.getvalue(), "image/png"
 
 
@@ -162,9 +164,12 @@ def preview(root: Path, item: Record) -> Record | tuple[bytes, str]:
                 truncated = True
                 break
             if not rows:
+                # Blank export prologues must not bypass header-based redaction.
+                if not any(cell.strip() for cell in row):
+                    continue
                 blocked = {
                     i
-                    for i, cell in enumerate(row)
+                    for i, cell in enumerate(row[:120])
                     if safe.private_key(cell) or safe.SENSITIVE.search(cell)
                 }
             rows.append(

@@ -16,11 +16,13 @@ BLOCKED = re.compile(
     r"(?:[./_-]|$)",
     re.I,
 )
+# Scan a dotted email candidate once, not again after every decimal separator.
 SENSITIVE = re.compile(
     r"(?i)password|passwd|secret|token|api[_-]?key|private[_-]?key|credential|"
     r"authorization|bearer\s|cookie|passphrase|access[_-]?key|(?:^|\W)auth\b|"
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]+|"
-    r"://[^/\s]+@|-----BEGIN .*PRIVATE|\b[\w.+-]+@[\w.-]+\.\w+|"
+    r"github_pat_[\w-]{12,}|xox[baprs]-[\w-]{12,}|"
+    r"://[^/\s]+@|-----BEGIN .*PRIVATE|(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|"
     r"(?:^|\W)(?:key|pwd|jwt|dsn|session_id)\W*[:=]"
 )
 SUFFIXES = {
