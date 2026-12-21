@@ -1,4 +1,12 @@
-import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from 'react';
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {
   emptyServices,
   validResponse,
@@ -6,6 +14,9 @@ import {
   expiry,
   expireObservations,
   stateFor,
+  unknown,
+  type Service,
+  type State,
   type ServicesResponse,
 } from './services.ts';
 
@@ -17,6 +28,8 @@ interface Monitor {
   poll: number;
   setPoll: (seconds: number) => void;
   retry: () => void;
+  checking: ReadonlySet<string>;
+  check: (service: Service) => void;
 }
 export const MonitorContext = createContext<Monitor>({
   data: emptyServices,
@@ -25,6 +38,8 @@ export const MonitorContext = createContext<Monitor>({
   poll: 10,
   setPoll: () => {},
   retry: () => {},
+  checking: new Set(),
+  check: () => {},
 });
 export const useMonitor = () => useContext(MonitorContext);
 const preference = 'satgeo.portal.poll-seconds';
@@ -44,6 +59,41 @@ export function MonitorProvider({children}: {children: ReactNode}) {
   const [poll, setPollValue] = useState(readPoll);
   const refresh = useRef(() => {});
   const initialized = useRef(false);
+  const activeChecks = useRef(new Set<string>());
+  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
+  const revision = useRef(0);
+  const readOnly = useRef(false);
+  // A list refresh must never trigger checks against the registered applications.
+  const check = useCallback(async (service: Service) => {
+    const id = service.id;
+    if (
+      !service.observation ||
+      service.observation === 'blocked' ||
+      activeChecks.current.has(id)
+    )
+      return;
+    activeChecks.current.add(id);
+    setChecking(new Set(activeChecks.current));
+    let state: State;
+    try {
+      const response = await fetch('/api/services/' + encodeURIComponent(id) + '/verify', {
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!response.ok) throw Error();
+      const payload: State = await response.json();
+      if (!validResponse({...emptyServices, states: {[id]: payload}})) throw Error();
+      state = payload;
+    } catch {
+      state = {...unknown, error: '개별 확인에 실패했습니다. 연결 상태를 다시 확인하세요.'};
+    }
+    // Discard any older in-flight registry snapshot, even after a failed check.
+    revision.current++;
+    setData((old) => ({...old, states: {...old.states, [id]: state}}));
+    activeChecks.current.delete(id);
+    setChecking(new Set(activeChecks.current));
+  }, []);
   function setPoll(seconds: number) {
     if (!intervals.includes(seconds)) return;
     setPollValue(seconds);
@@ -57,7 +107,9 @@ export function MonitorProvider({children}: {children: ReactNode}) {
     const times = data.services.flatMap((s) => {
       const state = stateFor(data, s.id);
       const timeout = expiry(s, state);
-      return state.status !== 'unknown' && Number.isFinite(timeout) ? [timeout] : [];
+      return (state.status !== 'unknown' || state.verified) && Number.isFinite(timeout)
+        ? [timeout]
+        : [];
     });
     if (!times.length) return;
     const timer = window.setTimeout(
@@ -83,15 +135,20 @@ export function MonitorProvider({children}: {children: ReactNode}) {
       const timeout = window.setTimeout(() => controller?.abort(), 6500);
       if (force) setPending(true);
       try {
-        const response = await fetch('/api/services' + (force ? '?refresh=true' : ''), {
-          signal: controller.signal,
-          cache: 'no-store',
-        });
+        const before = revision.current;
+        const response = await fetch(
+          '/api/services' + (force && !readOnly.current ? '?refresh=true' : ''),
+          {
+            signal: controller.signal,
+            cache: 'no-store',
+          },
+        );
         if (!response.ok) throw Error();
         const payload: ServicesResponse = await response.json();
         if (!validResponse(payload)) throw Error();
-        if (active) {
-          setData(payload);
+        if (active && before === revision.current) {
+          readOnly.current = !!payload.observation;
+          setData(expireObservations(payload, Date.now()));
           setFailed(false);
         }
       } catch {
@@ -125,7 +182,16 @@ export function MonitorProvider({children}: {children: ReactNode}) {
   }, [poll]);
   return (
     <MonitorContext.Provider
-      value={{data, pending, failed, poll, setPoll, retry: () => refresh.current()}}
+      value={{
+        data,
+        pending,
+        failed,
+        poll,
+        setPoll,
+        checking,
+        check,
+        retry: () => refresh.current(),
+      }}
     >
       {children}
     </MonitorContext.Provider>

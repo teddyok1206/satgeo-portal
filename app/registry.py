@@ -95,7 +95,10 @@ def load(directory: Path | None = DIRECTORY) -> Record:
         if (
             web.get("application_id") != app["id"]
             or web.get("type") != "web"
-            or "open" not in web.get("capabilities", [])
+            or (
+                "open" not in web.get("capabilities", [])
+                and (web.get("url") or not (directory.parent / "observation.json").is_file())
+            )
         ):
             raise ValueError("앱의 기본 웹 서비스가 잘못 연결됐습니다.")
     for entry in services.values():

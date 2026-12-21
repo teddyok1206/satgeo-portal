@@ -1,5 +1,6 @@
-import {useEffect, useState} from 'react';
+import {Fragment, useEffect, useState} from 'react';
 import {Controls} from './control.tsx';
+import {ArchivePanel} from './archive-panel.tsx';
 import {NewTab, LaunchWarning, useWebAccess} from './web-access.tsx';
 import {
   Activity,
@@ -24,6 +25,7 @@ import {
   matchesFilter,
   serviceFor,
   serviceLabels,
+  observationLabels,
   stateFor,
   status,
   verifiedUrl,
@@ -49,16 +51,20 @@ function Badge({state}: {state: State}) {
   return (
     <span className="status" data-status={value}>
       <i />
-      {serviceLabels[value]}
+      {state.stale
+        ? '확인 만료'
+        : state.process_only && state.verified
+          ? '프로세스 확인 · 기능 미확인'
+          : serviceLabels[value]}
     </span>
   );
 }
 function Retry() {
-  const {pending, retry} = useMonitor();
+  const {pending, retry, data} = useMonitor();
   return (
     <button data-action="retry" onClick={retry} disabled={pending}>
       <RefreshCw />
-      {pending ? '조회 중' : '상태 다시 확인'}
+      {pending ? '조회 중' : data.observation ? '목록 새로고침' : '상태 다시 확인'}
     </button>
   );
 }
@@ -140,7 +146,11 @@ export function AreaOverview() {
             {items.map((app) => (
               <a className="row" key={app.id} href={applicationPath(app)}>
                 {app.title}
-                <Badge state={stateFor(data, app.service_id)} />
+                {app.archive ? (
+                  <small>{data.observation?.notes[app.id]?.label || '저장 기록'}</small>
+                ) : (
+                  <Badge state={stateFor(data, app.service_id)} />
+                )}
               </a>
             ))}
             {!items.length && <small>등록 정보 미확인</small>}
@@ -149,6 +159,47 @@ export function AreaOverview() {
       })}
     </nav>
   );
+}
+function VerifyButton({service}: {service: Service}) {
+  const {data, check, checking} = useMonitor();
+  if (!service.observation) return <Retry />;
+  const state = stateFor(data, service.id);
+  const pending = checking.has(service.id);
+  const blocked = service.observation === 'blocked';
+  return (
+    <span className="service-check">
+      <button
+        data-action="verify-service"
+        aria-label={service.title + ' 개별 확인'}
+        disabled={pending || blocked}
+        onClick={() => check(service)}
+      >
+        <RefreshCw />
+        {pending ? '확인 중' : blocked ? '조회 보류' : '개별 확인'}
+      </button>
+      <small>제어 불가</small>
+      <small className="check-feedback" role="status">
+        {pending
+          ? ''
+          : state.error ||
+            (!blocked && state.checked_at
+              ? service.observation === 'process' && state.verified
+                ? '프로세스 확인 · 기능 미확인'
+                : serviceLabels[status(state)]
+              : '')}
+      </small>
+    </span>
+  );
+}
+function ObservationSummary({app}: {app: Application}) {
+  const {data} = useMonitor();
+  const note = data.observation?.notes[app.id];
+  return note ? (
+    <aside className="observation-note">
+      <strong>{note.label}</strong>
+      <p>{note.detail}</p>
+    </aside>
+  ) : null;
 }
 function ServiceList({items}: {items: Service[]}) {
   const {data} = useMonitor();
@@ -160,6 +211,7 @@ function ServiceList({items}: {items: Service[]}) {
           <tr>
             <th>서비스</th>
             <th>상태</th>
+            {data.observation && <th>확인 및 권한</th>}
             <th>CPU</th>
             <th>메모리</th>
             <th>응답 시간</th>
@@ -181,7 +233,20 @@ function ServiceList({items}: {items: Service[]}) {
                 </th>
                 <td>
                   <Badge state={state} />
+                  {service.observation && (
+                    <small>{observationLabels[service.observation]}</small>
+                  )}
+                  {state.child_pid && <small>수집기 PID {state.child_pid}</small>}
+                  {state.stale && <small>마지막 확인 {stamp(state.checked_at)}</small>}
+                  {service.observation && service.capabilities.includes('jobs') && (
+                    <small>작업 {state.jobs ?? missing}</small>
+                  )}
                 </td>
+                {data.observation && (
+                  <td>
+                    <VerifyButton service={service} />
+                  </td>
+                )}
                 <td>{numeric(state.cpu_percent, '%')}</td>
                 <td>{bytes(state.memory_bytes)}</td>
                 <td>{numeric(state.latency_ms, ' ms')}</td>
@@ -205,6 +270,9 @@ function AppSignals({app}: {app: Application}) {
       <Facts
         rows={[
           ['수집 감독', <Badge state={watcher} />],
+          ['수집기 PID', watcher.child_pid],
+          ['감독 확인 시각', watcher.checked_at ? stamp(watcher.checked_at) : undefined],
+          ['API 확인 시각', api.checked_at ? stamp(api.checked_at) : undefined],
           ['마지막 수신', stamp(watcher.last_message_at || api.last_message_at)],
           ['데이터베이스', api.database || watcher.database || missing],
           ['마지막 LLM 분석', stamp(api.last_analysis_at || watcher.last_analysis_at)],
@@ -234,6 +302,22 @@ function EmbeddedApp({
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
   const access = useWebAccess(service, state);
+  const {checking, check} = useMonitor();
+  const displayId = service?.observation === 'display' ? service.id : undefined;
+  // Keep only the visible, explicitly opened local display alive. No fleet probes.
+  useEffect(() => {
+    if (!open || !displayId || !service) return;
+    const refreshDisplay = () => {
+      if (!document.hidden) check(service);
+    };
+    const timer = window.setInterval(refreshDisplay, service.interval * 500);
+    document.addEventListener('visibilitychange', refreshDisplay);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshDisplay);
+    };
+  }, [open, displayId, service?.interval, check]);
+  const verifying = !!service?.observation && checking.has(service.id);
   async function show(refresh = false) {
     if (await access.verify(true)) {
       if (refresh) setRevision((v) => v + 1);
@@ -259,23 +343,29 @@ function EmbeddedApp({
         <button
           className="accent"
           data-action="open-app"
-          disabled={!allowed || open || access.busy}
+          disabled={!allowed || open || access.busy || verifying}
           onClick={() => show()}
         >
           <MonitorPlay />
           포털에서 열기
         </button>
         <NewTab service={service} state={state} url={url} />
-        <Retry />
+        {service?.observation ? <VerifyButton service={service} /> : <Retry />}
         <a className="button" href={link('services', app.service_id)}>
           서비스 상세
         </a>
       </div>
       {access.message}
-      {!url ? (
+      {verifying ? (
+        <p className="hint" role="status">
+          표시 서버를 확인하는 중입니다.
+        </p>
+      ) : !url ? (
         <p className="hint">
           {state.status === 'stopped'
-            ? '기존 앱이 실행 중이지 않습니다. 실행 안내를 확인한 뒤 상태를 다시 조회하세요.'
+            ? service?.observation
+              ? '표시 서버가 중지되어 있습니다. 별도 실행 도구의 상태를 확인하세요.'
+              : '기존 앱이 실행 중이지 않습니다. 실행 안내를 확인한 뒤 상태를 다시 조회하세요.'
             : '대상 서버의 신원과 응답을 확인할 수 없어 연결을 차단했습니다.'}{' '}
           {state.error}
         </p>
@@ -344,8 +434,9 @@ function EmbeddedApp({
             referrerPolicy="no-referrer"
           />
           <small>
-            기존 앱의 화면입니다. 내부 동작은 실제 시스템에 적용될 수 있습니다. 표시되지
-            않으면 새 탭으로 여세요.
+            {service?.observation
+              ? '격리된 표시 전용 화면입니다. 운영 서비스와 장비를 제어하지 않습니다.'
+              : '기존 앱의 화면입니다. 내부 동작은 실제 시스템에 적용될 수 있습니다. 표시되지 않으면 새 탭으로 여세요.'}
           </small>
         </Expandable>
       )}
@@ -354,35 +445,60 @@ function EmbeddedApp({
 }
 function ApplicationDetail({app}: {app: Application}) {
   const [request, setRequest] = useState<OpenRequest>();
-  const {data} = useMonitor();
+  const {data, check} = useMonitor();
   const {catalog} = usePortal();
-  const service = serviceFor(data, app);
+  const note = data.observation?.notes[app.id];
+  const service = data.observation
+    ? data.services.find((s) => s.id === app.service_id && s.application_id === app.id)
+    : serviceFor(data, app);
+  const selected = service?.id;
+  const mode = service?.observation;
+  useEffect(() => {
+    // Only this application's primary service may be checked automatically on selection.
+    if (service && !app.archive && mode && mode !== 'blocked') check(service);
+  }, [selected, mode, app.archive, check]);
   const state = stateFor(data, app.service_id);
   const items = data.services.filter((s) => s.application_id === app.id);
   return (
     <section data-application={app.id}>
       <Head>{app.title}</Head>
-      <p>{app.description}</p>
-      <EmbeddedApp
-        request={request}
-        consume={() => setRequest(undefined)}
-        key={[
-          app.id,
-          state.pid,
-          state.started_at,
-          state.port,
-          service?.port,
-          service?.capabilities.includes('embed'),
-          service?.capabilities.includes('open'),
-          state.verified,
-          state.embed,
-          state.responding,
-          service?.url,
-          state.status,
-        ].join('|')}
-        {...{app, service, state}}
-      />
-      {service && (
+      {app.description !== note?.detail && <p>{app.description}</p>}
+      <ObservationSummary app={app} />
+      {data.observation && (app.archive || mode !== 'display' || !service?.url) ? (
+        <>
+          {service && !app.archive && (
+            <div className="row wrap">
+              <Badge state={state} />
+              <VerifyButton service={service} />
+              <a className="button" href={link('services', service.id)}>
+                서비스 상세
+              </a>
+            </div>
+          )}
+          {note && <ArchivePanel app={app} note={note} />}
+        </>
+      ) : (
+        <EmbeddedApp
+          request={request}
+          consume={() => setRequest(undefined)}
+          key={[
+            app.id,
+            state.pid,
+            state.started_at,
+            state.port,
+            service?.port,
+            service?.capabilities.includes('embed'),
+            service?.capabilities.includes('open'),
+            state.verified,
+            state.embed,
+            state.responding,
+            service?.url,
+            state.status,
+          ].join('|')}
+          {...{app, service, state}}
+        />
+      )}
+      {service && !data.observation && (
         <Controls
           key={service.id}
           service={service}
@@ -391,20 +507,29 @@ function ApplicationDetail({app}: {app: Application}) {
         />
       )}
       <AppSignals app={app} />
-      <Section href="#/services">관련 서비스</Section>
-      <ServiceList items={items} />
+      {(!app.archive || items.length > 0) && (
+        <>
+          <Section href="#/services">관련 서비스</Section>
+          <ServiceList items={items} />
+        </>
+      )}
       <Section>앱 정보</Section>
       <Facts
         rows={[
-          ['실행 위치', <code>{app.path}</code>],
-          ['실행 안내', <code>{app.documentation}</code>],
-          ['연결 상태', <Badge state={state} />],
+          [app.archive ? '자료 위치' : '실행 위치', <code>{app.path}</code>],
+          [app.archive ? '기록 안내' : '실행 안내', <code>{app.documentation}</code>],
+          ['연결 상태', app.archive ? '현재 장비 연결 미확인' : <Badge state={state} />],
           ['마지막 확인', stamp(state.checked_at)],
           ['실행 환경', service?.environment || missing],
           ['실행 작업', state.jobs ?? missing],
           [
             '프로젝트',
-            app.project_id && <a href={link('projects', app.project_id)}>{app.project_id}</a>,
+            app.project_id &&
+              (!data.observation || catalog.projects.some((p) => p.id === app.project_id) ? (
+                <a href={link('projects', app.project_id)}>{app.project_id}</a>
+              ) : (
+                app.project_id
+              )),
           ],
         ]}
       />
@@ -454,10 +579,19 @@ export function Applications() {
           <div className="row">
             {system ? <Router /> : <Waypoints />}
             <strong>{app.title}</strong>
-            <Badge state={stateFor(data, app.service_id)} />
+            {data.observation?.notes[app.id] && (
+              <small className="observation-label">
+                {data.observation.notes[app.id].label}
+              </small>
+            )}
+            {!app.archive && <Badge state={stateFor(data, app.service_id)} />}
             <ChevronRight />
           </div>
           <p>{app.description}</p>
+          {data.observation?.notes[app.id] &&
+            data.observation.notes[app.id].detail !== app.description && (
+              <p>{data.observation.notes[app.id].detail}</p>
+            )}
           <code>{app.path}</code>
         </a>
       ))}
@@ -552,6 +686,7 @@ function Log({service}: {service: Service}) {
 }
 function ServiceDetail({service}: {service: Service}) {
   const {data} = useMonitor();
+  const {catalog} = usePortal();
   const state = stateFor(data, service.id);
   const app = data.applications.find((a) => a.id === service.application_id);
   const errors = [...new Set([state.error, ...state.errors].filter(Boolean))];
@@ -563,7 +698,7 @@ function ServiceDetail({service}: {service: Service}) {
         actions={
           <>
             <NewTab service={service} state={state} url={url} />
-            <Retry />
+            <VerifyButton service={service} />
           </>
         }
       >
@@ -572,38 +707,48 @@ function ServiceDetail({service}: {service: Service}) {
       <div className="row wrap">
         <Badge state={state} />
         <code>{service.id}</code>
-        <small>확인 {stamp(state.checked_at)}</small>
+        <small>마지막 확인 {stamp(state.checked_at)}</small>
       </div>
       <p>{service.description}</p>
-      <Controls key={service.id} service={service} state={state} />
+      {service.observation ? (
+        <p className="observation-note">
+          {observationLabels[service.observation]} · 제어 및 로그 조회 불가
+        </p>
+      ) : (
+        <Controls key={service.id} service={service} state={state} />
+      )}
       {app && (
         <a className="button" href={applicationPath(app)}>
           {app.title} 열람
           <ChevronRight />
         </a>
       )}
-      {service.project_id && (
-        <a className="button" href={link('projects', service.project_id)}>
-          연구 프로젝트
-          <ChevronRight />
-        </a>
-      )}
+      {service.project_id &&
+        (!data.observation || catalog.projects.some((p) => p.id === service.project_id)) && (
+          <a className="button" href={link('projects', service.project_id)}>
+            연구 프로젝트
+            <ChevronRight />
+          </a>
+        )}
       <Section>실행 상태</Section>
       <Facts
         rows={[
           ['신원 확인', state.verified ? '확인됨' : '확인 안 됨'],
           ['프로세스 ID', state.pid ?? missing],
+          ['수집기 PID', state.child_pid],
+          [
+            '시작 시각',
+            state.started_at
+              ? new Date(state.started_at * 1000).toLocaleString('sv-SE')
+              : missing,
+          ],
           ['포트', state.port ?? service.port ?? '해당 없음'],
           ['CPU', numeric(state.cpu_percent, '%')],
           ['메모리', bytes(state.memory_bytes)],
           ['가동 시간', duration(state.uptime_seconds)],
           [
             '응답',
-            state.responding === undefined
-              ? missing
-              : state.responding
-                ? '응답 있음'
-                : '응답 없음',
+            state.responding == null ? missing : state.responding ? '응답 있음' : '응답 없음',
           ],
           ['응답 시간', numeric(state.latency_ms, ' ms')],
           ['실행 작업', state.jobs ?? missing],
@@ -625,18 +770,35 @@ function ServiceDetail({service}: {service: Service}) {
       <Facts
         rows={[
           ['유형', service.type],
+          ['프로젝트', service.project_id || '해당 없음'],
           ['실행 위치', <code>{service.cwd}</code>],
           ['환경', service.environment],
           ['실행 파일', service.identity.executable],
-          ['등록 주소', service.url || (service.host && service.host + ':' + service.port)],
+          [
+            '등록 주소',
+            !service.observation || service.observation === 'display'
+              ? service.url || (service.host && service.host + ':' + service.port)
+              : service.port
+                ? '루프백 포트 ' + service.port
+                : '해당 없음',
+          ],
           ['상태 경로', service.health?.path],
-          ['확인 간격', service.interval + '초'],
+          [
+            '확인 간격',
+            service.observation
+              ? service.observation === 'blocked'
+                ? '조회 보류'
+                : '개별 요청'
+              : service.interval + '초',
+          ],
           ['제한 시간', service.timeout + '초'],
           [
             '권한',
-            state.management && !state.management.blocked
-              ? '조회 및 승인된 제어'
-              : '상태 조회',
+            service.observation
+              ? '제어 불가'
+              : state.management && !state.management.blocked
+                ? '조회 및 승인된 제어'
+                : '상태 조회',
           ],
           ['안내 문서', <code>{service.documentation}</code>],
           [
@@ -661,8 +823,12 @@ function ServiceDetail({service}: {service: Service}) {
       ) : (
         <p>수신한 오류 기록이 없습니다.</p>
       )}
-      <Section>허용 로그</Section>
-      <Log service={service} />
+      {!service.observation && (
+        <>
+          <Section>허용 로그</Section>
+          <Log service={service} />
+        </>
+      )}
     </section>
   );
 }
@@ -681,6 +847,15 @@ export function Services() {
   return (
     <>
       <Head actions={<Retry />}>서비스</Head>
+      {data.observation && (
+        <aside className="observation-note">
+          <strong>관측 전용 · 제어 불가</strong>
+          <p>
+            목록은 저장된 상태만 읽습니다. 개별 확인으로 선택한 서비스만 조회합니다. 프로세스
+            실행 여부와 웹 응답은 구분하며 작업 수 미확인은 0건을 뜻하지 않습니다.
+          </p>
+        </aside>
+      )}
       {!data.services.length || failed ? <Unavailable /> : null}
       {route.id && data.services.length > 0 && (
         <p className="hint">등록되지 않은 서비스입니다.</p>
@@ -715,6 +890,19 @@ export function Services() {
           />
         </>
       )}
+      {!!data.observation?.roles.length && (
+        <>
+          <Section>연결 범위와 역할</Section>
+          <dl className="observation-roles">
+            {data.observation.roles.map((r) => (
+              <Fragment key={r.title}>
+                <dt>{r.title}</dt>
+                <dd>{r.detail}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </>
+      )}
     </>
   );
 }
@@ -724,6 +912,12 @@ export function Settings() {
     <>
       <Head>설정</Head>
       <Section>서비스 조회</Section>
+      {data.observation && (
+        <p className="observation-note">
+          관측 전용 · {data.observation.build} · 아래 주기는 포털에 저장된 목록에만
+          적용됩니다.
+        </p>
+      )}
       <label className="row wrap">
         브라우저 조회 간격
         <select data-poll-interval="" value={poll} onChange={(e) => setPoll(+e.target.value)}>
@@ -734,25 +928,35 @@ export function Settings() {
           ))}
         </select>
       </label>
-      <p>
-        이 브라우저에만 저장됩니다. 숨겨진 탭에서는 자동 조회를 멈춥니다. 각 서비스의 실제
-        확인 간격은 등록 정보에서 정합니다. 수동 조회는 최초 목록을 읽은 후 사용자가 요청할
-        때만 서버에 연결합니다. 기존 앱 열기와 새로고침에는 항상 신원 확인이 필요합니다.
-      </p>
+      {!data.observation && (
+        <p>
+          이 브라우저에만 저장됩니다. 숨겨진 탭에서는 자동 조회를 멈춥니다. 각 서비스의 실제
+          확인 간격은 등록 정보에서 정합니다. 수동 조회는 최초 목록을 읽은 후 사용자가 요청할
+          때만 서버에 연결합니다. 기존 앱 열기와 새로고침에는 항상 신원 확인이 필요합니다.
+        </p>
+      )}
       <Section>등록 서비스</Section>
       {data.services.map((service) => (
         <a className="row settings-link" key={service.id} href={link('services', service.id)}>
           <Activity />
           {service.title}
-          <small>{service.interval}초</small>
+          <small>
+            {service.observation
+              ? observationLabels[service.observation]
+              : service.interval + '초'}
+          </small>
           <ChevronRight />
         </a>
       ))}
       <Section>로컬 범위</Section>
-      <p>
-        명시적으로 신뢰한 서비스만 로컬 인증 후 시작하거나 종료할 수 있습니다. 실험 실행,
-        저장장치 연결, 운영 설정 변경은 각 앱에서 처리합니다.
-      </p>
+      {data.observation ? (
+        <p>서비스 시작·중지·재시작, 작업 제출과 로그 조회는 허용되지 않습니다.</p>
+      ) : (
+        <p>
+          명시적으로 신뢰한 서비스만 로컬 인증 후 시작하거나 종료할 수 있습니다. 실험 실행,
+          저장장치 연결, 운영 설정 변경은 각 앱에서 처리합니다.
+        </p>
+      )}
     </>
   );
 }

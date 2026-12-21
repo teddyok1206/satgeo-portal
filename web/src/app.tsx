@@ -224,13 +224,33 @@ function Explorer({
     </>
   );
 }
+/** A run filters the browser but does not own experiment-wide files. */
+function inspectorResult(exp: Experiment, query: URLSearchParams) {
+  const requestedRun = query.get('run');
+  const run = selectRun(exp, requestedRun);
+  if (requestedRun && !run) return;
+  const data = result(exp, run);
+  const file = query.get('artifact');
+  if (!file && query.get('tab') !== 'results') return {data, run};
+
+  // Match the first visible file when the browser has only a type filter.
+  const kind = query.get('kind');
+  const selected = data.artifacts.find(
+    (a) => (!file || a.id === file) && (!kind || a.kind === kind),
+  );
+  if (!selected) return {data: exp};
+  const common = exp.artifacts.find((a) => a.id === selected.id);
+  if (common && ((!requestedRun && file) || !run?.artifacts.includes(selected))) {
+    return {data: exp, selected: common};
+  }
+  return {data, run, selected};
+}
+
 function Details({project, exp}: {project?: Project; exp?: Experiment}) {
   const {catalog, route: view} = usePortal();
   const node = catalog.graph.nodes.find((n) => n.id === view.query.get('node'));
   const id = exp ? 'experiment:' + exp.key : project ? 'project:' + project.id : node?.id;
-  const run = exp && selectRun(exp, view.query.get('run'));
-  const data = exp && (!view.query.get('run') || run) && result(exp, run);
-  const selected = data?.artifacts.find((a) => a.id === view.query.get('artifact'));
+  const {data, run, selected} = (exp && inspectorResult(exp, view.query)) || {};
   return (
     <>
       <h2 className="inspector-title">속성</h2>
@@ -242,7 +262,7 @@ function Details({project, exp}: {project?: Project; exp?: Experiment}) {
               ['시리즈', exp.series_id],
               ['실험 ID', <code>{exp.experiment_id}</code>],
               ['상태', <Status value={exp.status} />],
-              ['실행 ID', run?.run_id || '미기록'],
+              ['실행 ID', run?.run_id || (selected ? '실험 공통' : '미기록')],
               ['실행 상태', run && <Status value={run.status} />],
               ['코드 버전', provenance(data, run, 'code_version')],
               ['커밋', data.git_commit || '미기록'],
@@ -579,6 +599,9 @@ function Tool({
   );
 }
 function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
+  const monitor = useMonitor();
+  const build = monitor.data.observation?.build;
+  const allowRefresh = !build && !monitor.pending && !monitor.failed;
   const [hash, setHash] = useState(location.hash);
   const [search, setSearch] = useState(false);
   const scope = source.workspace || 'session';
@@ -718,7 +741,9 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
                 )}
               </nav>
               <Tool icon={Search} title="통합 검색 열기" action={() => setSearch(true)} />
-              <Tool icon={RefreshCw} title="색인 다시 읽기" action={change.refresh} />
+              {allowRefresh && (
+                <Tool icon={RefreshCw} title="색인 다시 읽기" action={change.refresh} />
+              )}
               <Tool
                 icon={focus ? Minimize2 : Maximize2}
                 title="집중 모드 · ⌘ Enter"
@@ -762,12 +787,18 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
         <footer className="statusbar row">
           <ShieldCheck />
           <IndexNotice change={change} />
-          {change.indexed?.enabled === false ? '수동 색인' : '연구 자료 읽기 전용'}
+          {build ? (
+            <code>{build} · 읽기 전용</code>
+          ) : change.indexed?.enabled === false ? (
+            '수동 색인'
+          ) : (
+            '연구 자료 읽기 전용'
+          )}
           <span className="clip">{exp?.path || project?.path || 'SATGEO / ' + heading}</span>
           <StatusLinks storage={catalog.storage} />
           <Database />
           색인 {date(catalog.indexed_at, true)}
-          <small>v0.2 RC1</small>
+          {allowRefresh && <small>v0.2 RC1</small>}
         </footer>
         {search && <SearchBox close={() => setSearch(false)} />}
       </div>

@@ -10,6 +10,7 @@ export type Application = {
   project_id?: string;
   documentation: string;
   experiment_keys?: string[];
+  archive?: boolean;
   signals?: {collector: string; api: string};
 };
 export type Service = {
@@ -34,6 +35,7 @@ export type Service = {
   documentation: string;
   log?: string;
   warning?: string;
+  observation?: 'process' | 'health' | 'display' | 'blocked';
 };
 export type Action = 'start' | 'stop' | 'restart';
 export type State = {
@@ -64,6 +66,9 @@ export type State = {
   cpu_percent?: number;
   memory_bytes?: number;
   uptime_seconds?: number;
+  process_only?: boolean;
+  child_pid?: number;
+  stale?: boolean;
   responding?: boolean;
   latency_ms?: number;
   error?: string;
@@ -75,7 +80,25 @@ export type State = {
   last_analysis_at?: string;
   database?: string;
 };
+export type ObservationNote = {
+  label: string;
+  detail: string;
+  artifact?: string;
+  common?: string;
+  run?: string;
+};
+export const observationLabels = {
+  process: '프로세스만 확인',
+  health: '상태 응답 확인',
+  display: '표시 전용 웹',
+  blocked: '조회 보류',
+};
 export type ServicesResponse = {
+  observation?: {
+    build: string;
+    notes: Record<string, ObservationNote>;
+    roles: {title: string; detail: string}[];
+  };
   error?: string;
   applications: Application[];
   services: Service[];
@@ -107,7 +130,9 @@ export function stateFor(data: ServicesResponse, id: string): State {
   return Object.hasOwn(data.states, id) ? data.states[id] : unknown;
 }
 export function status(state: State) {
-  return state.status === 'running' && !state.verified ? 'unknown' : state.status;
+  return state.status === 'running' && (!state.verified || state.process_only)
+    ? 'unknown'
+    : state.status;
 }
 export function matchesFilter(state: State, filter: string) {
   const value = status(state);
@@ -138,10 +163,11 @@ export function expireObservations(data: ServicesResponse, now: number) {
   const states = {...data.states};
   for (const s of data.services) {
     const state = stateFor(data, s.id);
-    if (state.status !== 'unknown' && expiry(s, state) <= now)
+    if ((state.status !== 'unknown' || state.verified) && expiry(s, state) <= now)
       states[s.id] = {
         ...unknown,
         checked_at: state.checked_at,
+        stale: true,
         history: state.history,
         errors: state.errors,
         error: '확인 시간이 지나 상태를 다시 조회해야 합니다.',
@@ -159,8 +185,11 @@ export function verifiedUrl(service: Service | undefined, state: State) {
   if (
     !service ||
     service.type !== 'web' ||
+    (service.observation !== undefined && service.observation !== 'display') ||
     !service.capabilities.includes('open') ||
     state.verified !== true ||
+    state.process_only ||
+    state.stale ||
     typeof state.pid !== 'number' ||
     !Number.isSafeInteger(state.pid) ||
     state.pid <= 0 ||
@@ -195,6 +224,7 @@ export function navigationUrl(service: Service | undefined, state: State, url?: 
   const expected = verifiedUrl(service, state);
   if (!requested || !expected) return;
   if (requested === expected) return requested;
+  if (service?.observation) return;
   const parsed = new URL(requested);
   if (/^\?exp=[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(parsed.search)) {
     parsed.search = '';
@@ -224,6 +254,21 @@ export function duration(seconds?: number) {
 export function validResponse(data: ServicesResponse) {
   return (
     data &&
+    (!data.observation ||
+      (typeof data.observation.build === 'string' &&
+        data.observation.notes &&
+        Object.values(data.observation.notes).every(
+          (n) =>
+            typeof n?.label === 'string' &&
+            typeof n.detail === 'string' &&
+            [n.artifact, n.run, n.common].every(
+              (v) => v === undefined || typeof v === 'string',
+            ),
+        ) &&
+        Array.isArray(data.observation.roles) &&
+        data.observation.roles.every(
+          (r) => typeof r?.title === 'string' && typeof r.detail === 'string',
+        ))) &&
     Array.isArray(data.services) &&
     Array.isArray(data.applications) &&
     !!data.states &&
@@ -232,6 +277,8 @@ export function validResponse(data: ServicesResponse) {
       (s) =>
         typeof s?.id === 'string' &&
         typeof s.title === 'string' &&
+        (!data.observation ||
+          (!!s.observation && Object.hasOwn(observationLabels, s.observation))) &&
         s.identity &&
         typeof s.identity.executable === 'string' &&
         Number.isFinite(s.interval) &&

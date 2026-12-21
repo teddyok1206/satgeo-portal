@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
-from app import artifacts, browse, index, registry, safe
+from app import artifacts, browse, index, observation, registry, safe
 from app.monitor import Monitor
 
 HOST = "127.0.0.1"
@@ -34,12 +34,16 @@ class Catalog:
         self.version: tuple[int, int] | None = None
         self.lock = threading.Lock()
         self.items: dict[str, Any] = {}
+        self.frozen = False
+        self.require_cache = False
         self.raw = b""
         self.data: dict[str, Any] = {}
         self.summary = b""
 
     def refresh(self) -> None:
         """Use one opened revision for both cache identity and the decoded snapshot."""
+        if self.frozen:
+            return
         with self.lock:
             for attempt in range(2):
                 try:
@@ -85,7 +89,7 @@ class Catalog:
                     AttributeError,
                     RecursionError,
                 ):
-                    if attempt:
+                    if attempt or self.require_cache:
                         raise
                     index.rebuild(self.root, self.cache)
             self.raw, self.items, self.version, self.data, self.summary = (
@@ -108,10 +112,19 @@ def create_app(
     catalog = Catalog(
         root, cache or (index.CACHE if root == index.ROOT else index.cache_path(root, "isolated"))
     )
-    watcher = discovery.Watcher(root, catalog.cache)
+    profile_dir = registry_dir.parent if registry_dir else None
+    readonly = profile_dir is not None and (profile_dir / "observation.json").exists()
+    if readonly:
+        catalog.require_cache = True
+        catalog.refresh()
+        catalog.frozen = True
+    watcher = None if readonly else discovery.Watcher(root, catalog.cache)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if watcher is None:
+            yield
+            return
         watcher.start()
         try:
             yield
@@ -127,12 +140,14 @@ def create_app(
             "services": [],
             "error": "서비스 등록 오류 · validate-services로 확인하세요.",
         }
+    profile = observation.Profile(profile_dir, roster, URL) if readonly and profile_dir else None
     frames = (
         " ".join(s["url"].rstrip("/") for s in roster["services"] if "embed" in s["capabilities"])
         or "'none'"
     )
-    monitor = Monitor(root, roster["services"])
-    control.mount(app, root, roster, monitor, registry_dir)
+    monitor = profile.observer if profile else Monitor(root, roster["services"])
+    if not profile:
+        control.mount(app, root, roster, monitor, registry_dir)
     service_ids = {s["id"] for s in roster["services"]}
 
     @app.middleware("http")
@@ -145,6 +160,12 @@ def create_app(
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
+        if profile and (
+            request.method != "GET"
+            or request.url.path.startswith("/api/control")
+            or request.url.path.endswith("/log")
+        ):
+            return JSONResponse({"detail": "Read-only profile"}, status_code=403)
         response = await call_next(request)
         response.headers.update(
             {
@@ -178,6 +199,7 @@ def create_app(
     def health() -> dict[str, str]:
         return {
             "service": "satgeo-portal",
+            **({"build": profile.version, "mode": "observe"} if profile else {}),
             "version": (index.PORTAL / "VERSION").read_text().strip(),
         }
 
@@ -186,6 +208,18 @@ def create_app(
         from app import views
 
         return views.registry()
+
+    @app.get("/api/summary-image")
+    def summary_image() -> Response:
+        if not profile:
+            raise HTTPException(404)
+        try:
+            image = safe.read_bytes(profile.source, "summary.png", 1024 * 1024)
+            if hashlib.sha256(image).hexdigest() != profile.public.get("image_hash"):
+                raise HTTPException(404)
+            return Response(image, media_type="image/png")
+        except (OSError, ValueError):
+            raise HTTPException(404) from None
 
     @app.get("/api/services")
     async def services(refresh: bool = False) -> dict[str, Any]:
@@ -224,11 +258,15 @@ def create_app(
     @app.get("/api/index")
     def index_status() -> dict[str, Any]:
         catalog.refresh()
+        if watcher is None:
+            return dict(enabled=False, state="frozen", indexed_at=catalog.data["indexed_at"])
         return dict(watcher.status(), indexed_at=catalog.data["indexed_at"])
 
     @app.post("/api/index/refresh", status_code=202)
     def schedule(request: Request) -> dict[str, bool]:
         if request.headers.get("origin") != URL or request.headers.get("x-portal-refresh") != "1":
+            raise HTTPException(403)
+        if watcher is None:
             raise HTTPException(403)
         watcher.request()
         return {"scheduled": True}

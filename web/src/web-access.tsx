@@ -4,6 +4,15 @@ import {navigationUrl, verifyNavigation, type Service, type State} from './servi
 
 export function LaunchWarning({service}: {service?: Service}) {
   if (service?.type !== 'web') return null;
+  if (service.observation)
+    return (
+      <span className="launch-warning" data-launch-warning="">
+        {service.observation === 'display'
+          ? '표시 전용 화면입니다. 열기와 새로고침 전에 등록된 서버를 다시 확인합니다.'
+          : '운영 화면으로 직접 연결하지 않습니다. 이 프로필에서는 서비스 제어와 작업 제출이 차단됩니다.'}
+        {service.warning && ' ' + service.warning}
+      </span>
+    );
   return (
     <>
       {service.warning && (

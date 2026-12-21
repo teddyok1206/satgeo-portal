@@ -155,7 +155,7 @@ def _confirm_owner(service: Record, process: _Process) -> None:
         raise _Unverified("응답 확인 중 포트 소유자가 변경됐습니다.")
 
 
-def _embedding(response: httpx.Response) -> str:
+def _embedding(response: httpx.Response, origin: str = "http://127.0.0.1:18787") -> str:
     """Classify frame restrictions on the actual web entry response."""
     if not response.is_success or response.headers.get("x-frame-options"):
         return "blocked"
@@ -163,7 +163,7 @@ def _embedding(response: httpx.Response) -> str:
         for directive in policy.lower().split(";"):
             fields = directive.split()
             if fields and fields[0] == "frame-ancestors":
-                allowed = {"*", "http:", "http://127.0.0.1:18787", "http://127.0.0.1:*"}
+                allowed = {"*", "http:", origin, "http://127.0.0.1:*"}
                 if not allowed.intersection(fields[1:]):
                     return "blocked"
     return "allowed"
@@ -214,6 +214,7 @@ async def _request(client: httpx.AsyncClient, service: Record, process: _Process
     base = f"http://127.0.0.1:{port}"
     headers = {"Host": f"{host}:{port}", "Accept-Encoding": "identity"}
     result: Record = {"status": "running", "responding": True}
+    origin = service.get("_portal_origin", "http://127.0.0.1:18787")
     embed = service["type"] == "web" and "embed" in service["capabilities"]
     async with client.stream("GET", base + path, headers=headers) as response:
         if not response.is_success:
@@ -238,12 +239,12 @@ async def _request(client: httpx.AsyncClient, service: Record, process: _Process
                 elif (isinstance(job, str) and job.strip()) or (type(job) is int and job >= 0):
                     result["jobs"] = 1
         if embed and path == "/":
-            result["embed"] = _embedding(response)
+            result["embed"] = _embedding(response, origin)
     if embed and path != "/":
         await asyncio.to_thread(_confirm_owner, service, process)
         client.cookies.clear()
         async with client.stream("GET", base + "/", headers=headers) as entry:
-            result["embed"] = _embedding(entry)
+            result["embed"] = _embedding(entry, origin)
             if not entry.is_success:
                 result.update(status="degraded", error=f"웹 진입 오류 (HTTP {entry.status_code})")
     return result

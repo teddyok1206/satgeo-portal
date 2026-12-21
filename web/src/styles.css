@@ -1,3 +1,5 @@
+@import './archive.css';
+
 /* Shared surfaces, controls and typography */
 :root {
   --canvas: #1d1e23;
