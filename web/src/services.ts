@@ -39,6 +39,7 @@ export type Action = 'start' | 'stop' | 'restart';
 export type State = {
   management?: {
     blocked?: boolean;
+    reason?: string;
     owned?: boolean;
     backend?: string;
     policy?: string;
@@ -112,17 +113,21 @@ export function matchesFilter(state: State, filter: string) {
   const value = status(state);
   if (filter === 'attention')
     return value === 'degraded' || value === 'unreachable' || value === 'failed';
-  if (filter === 'jobs') return (state.jobs ?? 0) > 0;
+  if (filter === 'jobs') return state.jobs != null && state.jobs > 0;
   return !filter || value === filter;
 }
 export function counts(data: ServicesResponse) {
   const states = data.services.map((s) => stateFor(data, s.id));
   const known = states.filter((s) => s.jobs != null);
+  const incomplete = data.services.some(
+    (service, i) => service.capabilities?.includes('jobs') && states[i].jobs == null,
+  );
   return {
     running: states.filter((s) => matchesFilter(s, 'running')).length,
     attention: states.filter((s) => matchesFilter(s, 'attention')).length,
     unknown: states.filter((s) => matchesFilter(s, 'unknown')).length,
-    jobs: known.length ? known.reduce((sum, s) => sum + s.jobs!, 0) : undefined,
+    jobs:
+      known.length && !incomplete ? known.reduce((sum, s) => sum + s.jobs!, 0) : undefined,
   };
 }
 /** Stale observations may still be useful for history, never for opening an app. */

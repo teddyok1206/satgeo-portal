@@ -16,6 +16,7 @@ const eventLabels: Record<string, string> = {
   STOPPED: '종료 확인',
   RESTART: '재시작 요청',
   STOP_TIMEOUT: '종료 유예 시간 초과',
+  STOP_BLOCKED: '종료 권한 또는 신원 재검사 실패',
   PORT_BUSY: '포트 충돌',
   EXITED: '프로세스 종료 감지',
   FAILED: '기동 실패',
@@ -143,7 +144,10 @@ export function Controls({
   if (!management) return null;
   if (management.blocked)
     return (
-      <p className="hint">관리 설정 또는 승인 기록을 확인하세요. 직접 제어가 차단됐습니다.</p>
+      <p className="hint">
+        {management.reason ||
+          '관리 설정 또는 승인 기록을 확인하세요. 직접 제어가 차단됐습니다.'}
+      </p>
     );
   return (
     <section data-management={service.id}>
@@ -212,6 +216,7 @@ export function Controls({
           포털 설치 폴더에서 <code>./portal control-key</code>를 실행한 뒤 코드를 입력하세요.
         </small>
       )}
+      {management.reason && <p className="hint">{management.reason}</p>}
       {state.jobs != null && state.jobs > 0 && (
         <p className="hint">실행 중인 작업이 있어 종료와 재시작이 잠겨 있습니다.</p>
       )}

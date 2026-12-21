@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -232,9 +233,9 @@ async def _request(client: httpx.AsyncClient, service: Record, process: _Process
                 return result
             if "jobs" in service["capabilities"] and "active_job_id" in payload:
                 job = payload["active_job_id"]
-                if job is None or isinstance(job, str):
-                    result["jobs"] = int(bool(job))
-                elif type(job) is int and job >= 0:
+                if job is None:
+                    result["jobs"] = 0
+                elif (isinstance(job, str) and job.strip()) or (type(job) is int and job >= 0):
                     result["jobs"] = 1
         if embed and path == "/":
             result["embed"] = _embedding(response)
@@ -259,6 +260,62 @@ async def _health(service: Record, process: _Process) -> Record:
         result = dict(status="unreachable", responding=False, error="상태 요청 실패")
     result["latency_ms"] = round((time.monotonic() - started) * 1000, 1)
     return result
+
+
+def confirm_drain(service: Record, generation: str, deadline: float) -> None:
+    """Request one bounded, uncached worker acknowledgment under a held gate.
+
+    This is a fresh proof of cooperation, not the mechanism excluding new work.
+    No probe-cache fields or general observation tasks are shared with it.
+    """
+    challenge = secrets.token_hex(16)
+    port = service["port"]
+    headers = {
+        "Host": f"{service['host']}:{port}",
+        "Accept-Encoding": "identity",
+        "Cache-Control": "no-store",
+        "X-Portal-Drain": challenge,
+    }
+    url = f"http://127.0.0.1:{port}" + service["health"]["path"]
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _Unverified("작업 확인 시간 초과")
+
+    async def request() -> bytearray:
+        # A per-read socket timeout alone does not bound trickling headers.
+        async with asyncio.timeout(remaining):
+            body = bytearray()
+            async with httpx.AsyncClient(
+                timeout=remaining, trust_env=False, follow_redirects=False
+            ) as client:
+                async with client.stream("GET", url, headers=headers) as response:
+                    if (
+                        response.status_code != 200
+                        or response.headers.get("content-encoding", "identity").lower()
+                        != "identity"
+                        or int(response.headers.get("content-length", "0")) > BODY_LIMIT
+                    ):
+                        raise _Unverified("작업 응답 오류")
+                    async for chunk in response.aiter_raw():
+                        if len(body) + len(chunk) > BODY_LIMIT or time.monotonic() >= deadline:
+                            raise _Unverified("작업 응답 만료")
+                        body.extend(chunk)
+            return body
+
+    try:
+        body = asyncio.run(request())
+    except TimeoutError:
+        raise _Unverified("작업 확인 시간 초과") from None
+    status = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
+    if (
+        not isinstance(status, dict)
+        or status.get("status") != service["health"]["expected_status"]
+        or status.get("drain_generation") != generation
+        or status.get("challenge") != challenge
+        or status.get("draining") is not True
+        or status.get("active_job_id", False) is not None
+    ):
+        raise _Unverified("작업 접수 차단과 대기·진행 작업 유무 미확인")
 
 
 class Monitor:
@@ -372,6 +429,12 @@ class Monitor:
         """
         await self._refresh(service_id, True)
         return deepcopy(self._states[service_id])
+
+    async def independent(self, service_id: str) -> Record:
+        """Never join an operator preflight or action result to a pending UI poll."""
+        fresh = Monitor(self.root, [self._services[service_id]])
+        fresh.describe = self.describe
+        return await fresh.recheck(service_id)
 
     async def snapshot(self, refresh: bool = False) -> dict[str, Record]:
         """Return observations, sharing in-flight work across concurrent callers.

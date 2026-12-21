@@ -19,6 +19,7 @@
     },
     "module_root": {"type": "string", "maxLength": 320},
     "start_policy": {"enum": ["manual", "on_demand", "on_login", "always_on", "run_once"]},
+    "job_drain": {"const": "flock-v1"},
     "stop_policy": {"const": "sigterm"},
     "shutdown_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
     "restart_policy": {"enum": ["never", "always"]},

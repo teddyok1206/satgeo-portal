@@ -1,14 +1,19 @@
 """Detached foreground service supervision with durable, scoped ownership receipts."""
 
+import contextlib
+import fcntl
 import os
+import re
 import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+import httpx
 import psutil
 
 from app import management, monitor, registry, safe
@@ -30,6 +35,7 @@ EVENTS = (
     "STOPPING",
     "STOPPED",
     "STOP_TIMEOUT",
+    "STOP_BLOCKED",
     "FAILED",
     "RESTART",
     "PORT_BUSY",
@@ -47,7 +53,9 @@ class Supervisor(Protocol):
         """Verify policy and ownership before delegated preflight checks."""
         ...
 
-    def perform(self, action: str, *, generation: str = "") -> None:
+    def perform(
+        self, action: str, *, generation: str = "", active: Callable[[], bool] | None = None
+    ) -> None:
         """Serialize a start, graceful stop or restart."""
         ...
 
@@ -69,6 +77,30 @@ def _ensure_port(service: Record) -> None:
             sock.bind(("127.0.0.1", port))
     except (OSError, subprocess.TimeoutExpired, monitor._Unverified):
         raise Denied("등록 포트를 단독으로 사용할 수 없습니다.") from None
+
+
+def _gate_name(sid: str, generation: str) -> str:
+    if not re.fullmatch("[a-f0-9]{24}", generation):
+        raise Denied("작업 세대 확인 오류")
+    return f"{sid}.{generation}.gate"
+
+
+def _inode(info: os.stat_result) -> list[int]:
+    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+        raise Denied("작업 접수 잠금 권한 오류")
+    return [info.st_dev, info.st_ino]
+
+
+def _validate_pid(root: Path, service: Record) -> None:
+    """Never replace even a stale PID file. Only the operator can resolve it."""
+    if file := service["identity"].get("pid_file"):
+        try:
+            safe.file_info(root, file)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            pass
+        raise Denied("기존 PID 파일을 확인하세요. 자동으로 덮어쓰지 않습니다.")
 
 
 class Detached:
@@ -94,6 +126,10 @@ class Detached:
 
     def trusted(self) -> Plan:
         """Re-verify the approval immediately before any control operation."""
+        if "jobs" in self.service["capabilities"]:
+            policy = read(self.local / "config/management", self.sid + ".json")
+            if policy.get("management_enabled") is True:
+                management.check_jobs(self.service, policy)
         management.private_dir(self.folder)
         pin = read(self.folder, self.approval)
         current = registry.load(self.local / "config/services")
@@ -184,6 +220,8 @@ class Detached:
             proc = self._owned(plan, state)
         except (FileNotFoundError, management.Disabled):
             return observation
+        except management.UnsafeJobs as error:
+            return {**observation, "management": {"blocked": True, "reason": str(error)}}
         except (OSError, ValueError, TypeError, psutil.Error, KeyError, Denied, RecursionError):
             return {**observation, "management": {"blocked": True}}
         result = observation.copy()
@@ -202,6 +240,11 @@ class Detached:
         if proc:
             if last == "STOPPING":
                 result.update(status="stopping")
+            elif last == "STOP_BLOCKED":
+                result.update(
+                    status="degraded",
+                    error="종료 확인이 중단됐습니다. 서비스 상태와 접수 잠금을 확인하세요.",
+                )
             elif last == "STOP_TIMEOUT":
                 result.update(
                     status="degraded", error="종료 유예 시간이 지나 프로세스가 유지됐습니다."
@@ -216,15 +259,36 @@ class Detached:
                     verified=False,
                     error="등록 서비스와 관리 프로세스가 다릅니다.",
                 )
-            normal = "jobs" not in self.service["capabilities"] or observation.get("jobs") == 0
+            jobs = "jobs" in self.service["capabilities"]
+            normal = not jobs or (
+                result.get("verified")
+                and result.get("status") == "running"
+                and result.get("started_at") == state["started"]
+                and result.get("jobs") == 0
+                and "job_gate" in state
+            )
             if last != "STOPPING" and normal:
                 managed["actions"] = [a for a in permissions if a in ("stop", "restart")]
-        elif observed == "stopped":
-            managed["actions"] = ["start"]
-            if last in ("STARTING", "FAILED", "STOP_TIMEOUT", "EXITED", "RESTART"):
+            elif jobs and not result.get("jobs"):
+                managed["reason"] = "작업 확인이 필요합니다. 종료와 재시작을 보류합니다."
+        else:
+            if observed == "stopped" and last in (
+                "STARTING",
+                "FAILED",
+                "STOP_TIMEOUT",
+                "EXITED",
+                "RESTART",
+            ):
                 result.update(
                     status="failed", error="실행을 유지하지 못했습니다. 제어 이력을 확인하세요."
                 )
+            try:
+                _validate_pid(self.root, self.service)
+            except Denied as exc:
+                managed["reason"] = str(exc)
+            else:
+                if observed == "stopped":
+                    managed["actions"] = ["start"]
         self._record_health(result["status"])
         return result
 
@@ -237,6 +301,7 @@ class Detached:
                     state = self._state()
                     if state.get("generation") == generation and state.get("last") in (
                         "STARTING",
+                        "STOP_BLOCKED",
                         "STOP_TIMEOUT",
                     ):
                         state.pop("pid", None)
@@ -247,17 +312,35 @@ class Detached:
             except (OSError, ValueError):
                 break
 
-    def _start(self, plan: Plan, state: Record) -> None:
+    @contextlib.contextmanager
+    def _admission(self, state: Record, env: dict[str, str]) -> Iterator[None]:
+        """Publish an admission gate only after durable process ownership exists."""
+        if "jobs" not in self.service["capabilities"]:
+            yield
+            return
+        name = _gate_name(self.sid, state["generation"])
+        with safe.directory(self.folder) as parent:
+            fd = os.open(
+                name, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=parent
+            )
+        with os.fdopen(fd, "rb+") as gate:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            state["job_gate"] = _inode(os.fstat(fd))
+            env.update(
+                PORTAL_JOB_GATE=str(self.folder / name), PORTAL_GENERATION=state["generation"]
+            )
+            gate.write(b"starting")
+            gate.flush()
+            os.fsync(fd)
+            yield
+            gate.truncate(0)
+            os.fsync(fd)
+
+    def _start(self, plan: Plan, state: Record, active: Callable[[], bool] | None = None) -> None:
         if self._owned(plan, state):
             raise Denied("이미 관리 중인 프로세스입니다.")
         state.pop("pid", None)
-        if file := self.service["identity"].get("pid_file"):
-            try:
-                safe.file_info(self.root, file)
-            except FileNotFoundError:
-                pass
-            else:
-                raise Denied("기존 PID 파일을 확인하세요. 자동으로 덮어쓰지 않습니다.")
+        _validate_pid(self.root, self.service)
         try:
             _ensure_port(self.service)
         except Denied:
@@ -268,50 +351,139 @@ class Detached:
             raise Denied("기동 준비 중 설정이 변경됐습니다.")
         env = plan.environment()
         state.update(paused=False, digest=plan.digest, generation=os.urandom(12).hex())
-        self._event(state, "STARTING")
-        try:
-            child = subprocess.Popen(
-                plan.command,
-                cwd=plan.cwd,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
-        except (OSError, ValueError):
-            self._event(state, "FAILED")
-            raise Denied("서비스를 시작할 수 없습니다.") from None
-        try:
-            state.update(pid=child.pid, started=psutil.Process(child.pid).create_time())
-            save(self.folder, self.receipt, state)
-        except (psutil.Error, OSError, ValueError, Denied):
-            # The child has not been reaped; its PID cannot have been reassigned.
-            child.terminate()
-            child.wait(timeout=10)
-            state.pop("pid", None)
-            self._event(state, "FAILED")
-            raise Denied("관리 프로세스 기록을 저장할 수 없습니다.") from None
+        with self._admission(state, env):
+            if active and not active():
+                raise Denied("제어 요청 취소 또는 인증 만료")
+            self._event(state, "STARTING")
+            try:
+                child = subprocess.Popen(
+                    plan.command,
+                    cwd=plan.cwd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            except (OSError, ValueError):
+                self._event(state, "FAILED")
+                raise Denied("서비스를 시작할 수 없습니다.") from None
+            try:
+                state.update(pid=child.pid, started=psutil.Process(child.pid).create_time())
+                save(self.folder, self.receipt, state)
+            except (psutil.Error, OSError, ValueError, Denied):
+                if "jobs" in self.service["capabilities"]:
+                    # Failed receipt: admission stays closed. A conforming worker
+                    # exits when it sees the abandoned starting marker.
+                    threading.Thread(target=child.wait, daemon=True).start()
+                else:
+                    # This unreaped child PID cannot have been reassigned.
+                    child.terminate()
+                    child.wait(timeout=10)
+                state.pop("pid", None)
+                self._event(state, "FAILED")
+                raise Denied("관리 프로세스 기록을 저장할 수 없습니다.") from None
         threading.Thread(
             target=self._reap,
             args=(child, state["generation"], plan.policy["start_policy"] == "run_once"),
             daemon=True,
         ).start()
 
-    def _stop(self, plan: Plan, state: Record, generation: str) -> None:
+    @contextlib.contextmanager
+    def _drain(self, state: Record) -> Iterator[Callable[[], float | None]]:
+        """Exclude queued and running jobs across the final proof and SIGTERM.
+
+        Workers must hold separate shared file descriptions across job admission,
+        queueing and execution. Failure before commitment releases the exclusive
+        lock, restoring admission even if the portal exits unexpectedly.
+        """
+        if "jobs" not in self.service["capabilities"]:
+            yield lambda: None
+            return
+        generation = state["generation"]
+        name = _gate_name(self.sid, generation)
+        with safe.directory(self.folder) as parent:
+            fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(fd, "rb+") as gate:
+
+            def verify() -> None:
+                info = safe.file_info(self.folder, name)
+                if (
+                    _inode(info) != state.get("job_gate")
+                    or _inode(os.fstat(fd)) != state.get("job_gate")
+                    or info.st_size
+                ):
+                    raise Denied("작업 접수 잠금이 바뀌었거나 닫혀 있습니다.")
+
+            verify()
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Denied("대기 또는 실행 중인 작업이 있어 종료할 수 없습니다.") from None
+            deadline = time.monotonic() + self.service["timeout"]
+            try:
+                owner = monitor._identify(self.root, self.service)
+                if (
+                    not owner
+                    or not owner.listening
+                    or (owner.pid, owner.created) != (state["pid"], state["started"])
+                ):
+                    raise Denied("작업 서비스의 포트 소유권을 확인할 수 없습니다.")
+                monitor.confirm_drain(self.service, generation, deadline)
+                monitor._confirm_owner(self.service, owner)
+            except (
+                monitor._Unverified,
+                httpx.HTTPError,
+                ValueError,
+                OverflowError,
+                RecursionError,
+                subprocess.TimeoutExpired,
+            ):
+                raise Denied("작업 접수 차단과 실행 상태를 확인할 수 없습니다.") from None
+
+            def commit() -> float:
+                verify()
+                if time.monotonic() >= deadline:
+                    raise Denied("작업 종료 확인 만료")
+                # Maintain the fence across supervisor crashes and slow exits.
+                gate.write(b"closed")
+                gate.flush()
+                os.fsync(fd)
+                return deadline
+
+            yield commit
+
+    def _stop(
+        self, plan: Plan, state: Record, generation: str, active: Callable[[], bool] | None = None
+    ) -> None:
         proc = self._owned(plan, state)
         if not proc or not generation or generation != state.get("generation"):
             raise Denied("관리 중인 실행이 변경됐습니다. 상태를 다시 조회하세요.")
-        state["paused"] = True
-        self._event(state, "STOPPING")
-        try:
-            proc.terminate()
-        except psutil.NoSuchProcess:
-            pass
-        except psutil.Error:
-            self._event(state, "STOP_TIMEOUT")
-            raise Denied("정상 종료 권한을 확인하세요.") from None
+        with self._drain(state) as commit:
+            if self.trusted().digest != plan.digest or self._owned(plan, state) != proc:
+                raise Denied("종료 준비 중 등록 또는 실행이 변경됐습니다.")
+            if self._state() != state and state.get("pid"):
+                raise Denied("종료 준비 중 실행 기록이 변경됐습니다.")
+            if active and not active():
+                raise Denied("제어 요청 취소 또는 인증 만료")
+            state["paused"] = True
+            self._event(state, "STOPPING")
+            try:
+                expires = commit()
+                if (
+                    self.trusted().digest != plan.digest
+                    or self._state() != state
+                    or (active and not active())
+                    or self._owned(plan, state) != proc
+                    or (expires is not None and time.monotonic() >= expires)
+                ):
+                    raise Denied("종료 직전 승인 또는 실행 상태가 변경됐습니다.")
+                proc.terminate()
+            except (Denied, OSError, ValueError, management.Disabled, psutil.Error):
+                if self._state() == state:
+                    self._event(state, "STOP_BLOCKED")
+                raise Denied("종료 중단 · 실행 상태와 작업 접수 잠금을 확인하세요.") from None
         deadline = time.monotonic() + plan.policy["shutdown_seconds"]
         while proc.is_running():
             try:
@@ -326,7 +498,9 @@ class Detached:
         state.pop("pid", None)
         self._event(state, "STOPPED")
 
-    def perform(self, action: str, *, generation: str = "") -> None:
+    def perform(
+        self, action: str, *, generation: str = "", active: Callable[[], bool] | None = None
+    ) -> None:
         """Run a serialized control transaction. Scheduled runs respect manual stops."""
         with locked(self.folder, self.sid):
             plan = self.trusted()
@@ -340,9 +514,12 @@ class Detached:
             if action not in plan.policy["permissions"]:
                 raise Denied("허용되지 않은 동작입니다.")
             if action in ("stop", "restart"):
-                self._stop(plan, state, generation)
+                self._stop(plan, state, generation, active)
             if action in ("start", "restart"):
                 if action == "restart":
                     self._event(state, "RESTART")
-                    plan = self.trusted()
-                self._start(plan, state)
+                    if self.trusted().digest != plan.digest:
+                        raise Denied("재시작 중 설정 변경 · 새 실행을 보류합니다.")
+                # Once a restart commits SIGTERM, complete that accepted command
+                # under the same policy even if the requesting browser leaves.
+                self._start(plan, state, active if action == "start" else None)

@@ -6,6 +6,8 @@ import hashlib
 import os
 import plistlib
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -47,25 +49,34 @@ def _guard(request: Request, local: Path, root: Path) -> None:
         raise HTTPException(403, "로컬 제어 인증 또는 요청 출처를 확인하세요.")
 
 
-async def _perform(manager: Supervisor, monitor: Monitor, action: str, generation: str) -> None:
+async def _perform(
+    manager: Supervisor,
+    monitor: Monitor,
+    action: str,
+    generation: str,
+    authorized: Callable[[], bool] | None = None,
+) -> None:
     """Check declared dependencies and active work before invoking the supervisor."""
     service = manager.service
     if service["dependencies"] or "jobs" in service["capabilities"]:
-        await asyncio.to_thread(manager.trusted)
+        plan = await asyncio.to_thread(manager.trusted)
+        management.check_jobs(service, plan.policy)
     if action != "stop":
         for dependency in service["dependencies"]:
-            result = await monitor.recheck(dependency)
+            result = await monitor.independent(dependency)
             if result["status"] != "running" or not result["verified"]:
                 raise Denied("의존 서비스의 준비 상태를 먼저 확인하세요.")
-    if action in ("stop", "restart") and "jobs" in service["capabilities"]:
-        state = await monitor.recheck(service["id"])
-        if (
-            state.get("jobs") != 0
-            or not state.get("management", {}).get("owned")
-            or not state.get("verified")
-        ):
-            raise Denied("진행 중인 작업이 없음을 확인할 수 없습니다.")
-    await asyncio.to_thread(manager.perform, action, generation=generation)
+    cancelled = threading.Event()
+
+    def active() -> bool:
+        return not cancelled.is_set() and (authorized is None or authorized())
+
+    try:
+        await asyncio.to_thread(manager.perform, action, generation=generation, active=active)
+    except asyncio.CancelledError:
+        # Cancelling a to_thread await does not terminate its underlying thread.
+        cancelled.set()
+        raise
 
 
 def mount(
@@ -119,9 +130,35 @@ def mount(
         manager = managers.get(service_id)
         if manager is None or action not in ("start", "stop", "restart"):
             raise HTTPException(404)
+        if action != "start" and len(request.headers.getlist("x-portal-generation")) != 1:
+            raise HTTPException(409, "하나의 실행 세대를 지정하세요.")
+
+        def authorized() -> bool:
+            return management.authorized(manager.folder, root, request.headers["x-portal-control"])
+
         try:
-            await _perform(manager, monitor, action, request.headers.get("x-portal-generation", ""))
-            return await monitor.recheck(service_id)
+            operation = asyncio.create_task(
+                _perform(
+                    manager,
+                    monitor,
+                    action,
+                    request.headers.get("x-portal-generation", ""),
+                    authorized,
+                )
+            )
+            disconnected = asyncio.create_task(request.receive())
+            try:
+                done, _ = await asyncio.wait(
+                    (operation, disconnected), return_when=asyncio.FIRST_COMPLETED
+                )
+                if operation not in done:
+                    raise Denied("요청이 취소됐습니다.")
+                await operation
+            finally:
+                disconnected.cancel()
+                operation.cancel()
+                await asyncio.gather(operation, disconnected, return_exceptions=True)
+            return await monitor.independent(service_id)
         except Denied as error:
             raise HTTPException(409, str(error)) from None
         except ERRORS:

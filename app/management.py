@@ -200,6 +200,27 @@ def _entry(cwd: Path, policy: Record, identity: Record) -> list[Path]:
     return [cwd.joinpath(*safe.parts(script))]
 
 
+class UnsafeJobs(Denied):
+    """A registered job runner lacks a compatible atomic shutdown contract."""
+
+
+def check_jobs(service: Record, policy: Record) -> None:
+    """Require operator attestation of the exact worker-side admission protocol."""
+    if "jobs" in service["capabilities"]:
+        if (
+            policy.get("job_drain") != "flock-v1"
+            or service["type"] not in ("web", "api")
+            or "port" not in service
+            or "health" not in service["capabilities"]
+            or not service.get("health", {}).get("expected_status")
+        ):
+            raise UnsafeJobs(
+                "jobs 제어에는 상태 응답과 작업 접수 잠금 계약(flock-v1)이 필요합니다."
+            )
+    elif "job_drain" in policy:
+        raise UnsafeJobs("작업 접수 잠금에는 jobs 등록이 필요합니다.")
+
+
 def plan(root: Path, service: Record, local: Path) -> Plan:
     """Resolve policy against the independent observation record and actual files.
 
@@ -220,6 +241,7 @@ def plan(root: Path, service: Record, local: Path) -> Plan:
         raise Denied("서비스 관리 설정 형식 오류")
     if not policy["management_enabled"]:
         raise Disabled
+    check_jobs(service, policy)
     policy.setdefault("execution_backend", "detached")
     policy.setdefault("start_policy", "manual")
     policy.setdefault("restart_policy", "never")
