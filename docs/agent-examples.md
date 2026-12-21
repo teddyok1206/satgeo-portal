@@ -54,3 +54,5 @@ SATGEO_ROOT="$work" ./portal inspect-view sample-lab/OBS-001 --run r01
 ```
 
 실제 프로젝트에서는 측정한 결과와 검산을 사용한다. 위 임시 디렉터리는 자동으로 실제 연구 프로필에 포함되지 않는다. 화면 반영은 포털에 연결된 루트에서만 이루어진다.
+
+[연구 담당 공통 프롬프트](agent-prompt.md) · [위성영상·AIS 항적·PSF·그래프·MP4·두 실행 예제](science-modules.md)

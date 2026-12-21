@@ -14,3 +14,5 @@
 [작업 절차](agent-workflow.md) · [파일 규격](experiment-contract.md) · [기존 방식과 고정 ID](agent-integration.md)
 
 기존 프로젝트는 발번 전 [예약 원장과 초기화 조건](agent-workflow.md)을 먼저 검토한다. 번호가 비어 보여도 재사용하지 않는다. [고정 인용](publications.md)에서는 실행 당시의 내용 지문과 확인한 원본 식별자를 기록한다.
+
+[연구 담당 공통 프롬프트](agent-prompt.md) · [위성영상·AIS 항적·PSF·그래프·MP4·두 실행 예제](science-modules.md)

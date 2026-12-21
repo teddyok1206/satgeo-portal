@@ -13,3 +13,48 @@
 포털이 실행 중이면 자동 색인 후 해당 실험과 Run, 그림과 지표가 보이는지 확인하라. 포털이 꺼져 있으면 로컬 유효성 검증까지 마치고 미검증 범위를 명시하라. 포털과 운영 서비스를 임의로 기동하거나 공통 코어·서비스 등록부·개인 설정을 수정하지 마라. 최종 보고에는 실험과 실행 ID, 검증 근거, 결과 위치, 해석과 남은 한계를 포함하라.
 
 프로젝트의 experiment-reservations.json과 실험의 experiment_uid를 보존하라. 과거 이력이 불명확하거나 충돌하면 발번을 보류하고 운영자에게 보고하라. 기존 번호를 재사용하거나 누락된 원장을 빈 상태로 만들지 마라. 확정 인용은 publications.yaml에 고유 source_id와 실제 artifact_id, 생성 당시 SHA-256, 확인한 실험 UID와 Run ID를 기록하라. 근거 없는 이전 값을 채우지 마라.
+
+## 공통 과학 모듈로 결과 게시
+
+개별 서버, HTML, 실행 스크립트를 결과 화면용으로 추가하지 마라. 설치의 `./portal modules`와 [표준 모듈 입력](science-modules.md)을 확인하라. 결과를 선언한 폴더 기준의 상대경로와 `artifact_id`를 사용하라. 별도 지정이 없으면 시각은 원래 시간대와 정밀도를 보존한다. 지리 좌표는 모듈이 받는 좌표계, 순서와 픽셀 경계를 대조하고, 단위와 결측값 표기를 명시하라. 알 수 없는 설정을 추정하지 마라.
+
+다음은 미리 계산한 합성 측정 결과의 최소 예시다. `readings.json`을 결과가 속한 Run에 `./portal add-artifact "$run" readings.json --artifact-id readings`로 등록한다. 다른 프로젝트나 Run의 파일을 암묵적으로 참조하지 않는다.
+
+```json
+{"version":1,"xLabel":"경과 시간 (s)","yLabel":"신호 (a.u.)","series":[{"id":"sample","label":"합성 신호","samples":[[0,0.3],[1,0.6],[2,0.5]]}]}
+```
+
+```yaml
+schema_version: 1
+default_tab: signal
+tabs:
+  - id: signal
+    title: 신호
+    panels:
+      - id: measurements
+        module: scientific-plot
+        inputs: {file: "artifact://readings"}
+        config: {mode: line}
+```
+
+위 선언은 결과와 같은 Run의 `view.yaml`에 둔다. 공통 설정은 프로젝트 또는 `series/<series_id>/view.yaml`에 한 번만 선언하고 하위에서는 같은 탭·패널 ID로 필요한 필드만 바꾼다. `validate-view`의 단일 파일 확인과 별개로 최종 적용 화면에서 모듈·입력·상속 오류가 없는지 확인한다. 위치나 시간이 맞는 경우에만 같은 `sync_group`을 사용한다. 지도와 시계열은 UTC 밀리초, 동영상은 그 기준점과 경과 시간을 맞춘다. 과거 자료나 별도 로컬 모듈에 대한 승인은 이 선언으로 얻을 수 없다.
+
+신규 시험 프로젝트라면 쓰기 허용된 새 경로에서 다음 순서로 생성할 수 있다. 기존 연구에 이 블록을 실행하지 마라.
+
+```sh
+cd "$PORTAL_DIR"
+project="$RESEARCH_ROOT/projects/echo-lab"
+./portal init-project "$project" --title '합성 신호'
+./portal init-series "$project/series/ECHO" --title '관측 신호'
+name="$(./portal allocate-experiment "$project" --series-id ECHO --slug samples --title '합성 비교')"
+exp="$project/experiments/$name"
+run="$exp/runs/r01"
+./portal init-run "$run"
+./portal set-status "$exp" running --expected planned
+./portal set-status "$run" running --expected planned
+# 결과와 위 보기 설정 작성 및 등록 후
+./portal validate "$exp"
+./portal validate-view "$run/view.yaml"
+./portal set-status "$run" completed --expected running
+./portal set-status "$exp" completed --expected running
+```

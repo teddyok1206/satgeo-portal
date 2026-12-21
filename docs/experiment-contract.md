@@ -80,10 +80,11 @@ relations:
 | 형식 | 기본 지원 수준 |
 | --- | --- |
 | Markdown, 일반 텍스트, HTML | 텍스트 미리보기와 Markdown 본문 보기. HTML 스크립트를 실행하지 않는다. |
-| JSON, YAML, GeoJSON | 작은 문서만 텍스트 미리보기 |
+| JSON, YAML, GeoJSON | 작은 문서는 텍스트로 표시한다. 과학 모듈은 검증된 JSON을 8 MiB까지 읽는다. |
 | CSV | 행 수와 읽기 크기를 제한한 표 미리보기, 검색·정렬과 시계열 모듈 |
 | PNG, JPEG, SVG | 이미지 미리보기. SVG는 정적인 요소만 허용한다. |
-| PDF, TIFF·GeoTIFF, NetCDF, HDF5, NumPy, MATLAB MAT, MP4 | 메타데이터만 제공한다. 원본은 연구별 도구에서 직접 연다. |
+| MP4 | 기본 목록은 메타데이터, `video-player`는 동일 출처의 범위 요청으로 재생한다. [입력과 동기화](science-modules.md)를 확인한다. |
+| PDF, TIFF·GeoTIFF, NetCDF, HDF5, NumPy, MATLAB MAT | 메타데이터만 제공한다. 원본은 연구별 도구에서 직접 연다. |
 
 크기 제한을 넘거나 안전하게 해석할 수 없는 파일은 미리보기가 제한된다. 연구 전용 대화형 뷰어 연결과 개별 파일 미리보기는 독립적이다.
 
