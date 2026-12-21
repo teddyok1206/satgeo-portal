@@ -92,6 +92,11 @@ def research(page: Page, base: Path, root: Path) -> None:
         cli(base, "validate", experiment)
     expect(page.locator("main table a code")).to_have_count(2, timeout=15000)
     expect(page.locator("table.research")).to_contain_text("OBS-002")
+    # The first snapshot can contain a running experiment. Comparison intentionally
+    # holds the selected snapshot, so wait for both completion publications here.
+    expect(page.locator('table.research .status[data-state="completed"]')).to_have_count(
+        2, timeout=15000
+    )
     page.goto(URL + "#/compare?a=sample/OBS-001&b=sample/OBS-002")
     expect(page.locator(".pictures img")).to_have_count(2)
     expect(page.locator("main")).to_contain_text("악화")
