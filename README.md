@@ -2,6 +2,15 @@
 
 실험 기록과 기존 연구 앱을 한 화면에서 탐색하는 로컬 포털이다. 프로젝트가 보관하는 파일을 읽고 검색 가능한 색인을 다시 만든다. 연구 코드는 포털 없이 실행하고 결과를 보존할 수 있다.
 
+## 0.2 개발 후보
+
+이미 설치했다면 [전환 안내](docs/migration.md)를 먼저 확인한다. 처음 보는 연구자는 데모에서 두 실행을 비교하고 [연구 계보](http://127.0.0.1:18787/#/outputs)에서 같은 그림을 인용한 발표와 논문을 열어볼 수 있다.
+
+- 연구 에이전트에게 [공통 프롬프트](docs/agent-prompt.md)와 [실행 예제](docs/agent-examples.md)를 전달한다. 새 실험은 `allocate-experiment`로 생성하고 결과를 선언하면 포털이 변경을 확인한다.
+- [자동 감지](docs/discovery.md)가 실험·실행·화면 설정과 선언된 산출물을 확인한다. 비교 중에는 알림을 선택해 반영한다. [성과 원장](docs/publications.md)은 결과 ID를 인용해 논문과 발표에서 입력까지 역추적한다.
+- 시스템과 시뮬레이터는 기본적으로 조회만 한다. 소유자가 [관리 정책](docs/service-management.md)을 명시하고 승인한 서비스만 시작하거나 정상 종료할 수 있다.
+- 개인 모듈은 출처를 검토하고 고정한 후 빌드한다. 설치를 옮기기 전에 [개인 프로필 보존과 복원](docs/personal-recovery.md)을 확인한다.
+
 ## 설치와 시작
 
 현재 검증 대상은 Apple Silicon macOS, Miniforge, arm64 Node.js 22.18 이상, Git이다. 새 체크아웃에서 다음을 실행한다.
@@ -26,8 +35,9 @@
 | 목적 | 명령 |
 | --- | --- |
 | 기동·확인·종료 | `./portal start` · `./portal status` · `./portal stop` |
-| 결과 변경 반영 | `./portal reindex` 후 브라우저 새로고침 |
+| 결과 변경 반영 | 기본 자동 감지 · 수동 전체 갱신은 `./portal reindex` |
 | 선언과 설정 확인 | `./portal validate templates/full` · `./portal validate-view views/default.yaml` · `./portal validate-services templates/registry` |
+| 개인 자산 확인 | `./portal personal-check` · 실제 내보내기는 [안내](docs/personal-recovery.md) 참고 |
 | 모듈·최종 구성 확인 | `./portal modules` · `./portal inspect-view demo/DEMO-002 --run r02` |
 | 버전·진단·환경 기록 | `./version.sh` · `./doctor.sh` · `./portal export-environment` |
 | 검증 | `./portal test` · `make check` · 실행 중 `./portal browser-test` |

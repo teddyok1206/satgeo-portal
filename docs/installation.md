@@ -49,3 +49,14 @@ cd satgeo-portal
 - `./scripts/verify-local.sh`는 별도 테스트 서비스를 만들어 포털 재시작 시 독립성을 확인하고 Chrome 검증을 수행한다. 포털에 연결해 둔 화면이 있으면 먼저 작업을 마친다.
 
 [환경 복원](../environment/README.md) · [업데이트와 복귀](updating.md) · [문제 해결](troubleshooting.md)
+
+## 개발 후보 검증
+
+```sh
+git clone --branch feature/v0.2-research-workflow "$REPOSITORY" portal-candidate
+cd portal-candidate
+./setup.sh --use-existing --demo
+./start.sh
+```
+
+기존 PORTAL이 준비된 Mac의 예시다. 전용 환경이 없는 새 Mac은 `--use-existing`을 생략한다. 복원할 개인 ZIP이 있으면 설정 초기화 전에 [복구 안내](personal-recovery.md)를 먼저 따른다. 이전 버전의 개인 모듈은 [이행 문서](migration.md)를 확인한다.

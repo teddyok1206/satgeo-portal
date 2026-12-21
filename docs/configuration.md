@@ -24,3 +24,7 @@ local_adapter: false
 - `./portal configure --empty --replace` 또는 `./portal configure --demo --replace`는 현재 모드 설정만 바꾼다. 연구 원본과 기존 색인 파일은 삭제하지 않는다.
 
 신뢰한 기관별 브라우저 검증을 추가하는 경우, 관리자가 직접 검토한 로컬 코드만 사용한다. research 모드에서 local_adapter가 true이고 `./portal browser-test --app-preview`를 명시적으로 실행했을 때만 `.local/checks/research_browser.py`를 실행한다. 일반 테스트에는 이 파일을 사용하지 않는다.
+
+## 선택 기능
+
+자동 갱신은 [discovery.yaml](discovery.md), 입력 위치는 [storage.yaml](storage-integration.md), 운영자 승인 대상은 [management/](service-management.md)에서 관리한다. 실험에는 제어 권한이 없다. 성과 원장은 프로젝트 폴더의 [publications.yaml](publications.md)에 둔다. 다른 설치로의 이동은 [개인 프로필 복구](personal-recovery.md)를 참고한다.

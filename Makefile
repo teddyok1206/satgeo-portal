@@ -26,6 +26,7 @@ schemas:
 	./portal validate templates/minimal
 	./portal validate templates/full
 	./portal validate-view views/default.yaml
+	./portal validate-publications demo/projects/demo
 	./portal validate-services templates/registry
 
 test:

@@ -47,3 +47,5 @@ cd ../satgeo-portal-previous
 ## 배포 전 확인
 
 `make check`는 로컬 검증의 기본 명령이다. TypeScript는 strict 모드로 타입을 확인하며 Python은 Ruff의 형식·린트·함수 주석 규칙과 pytest를 적용한다. `make format`은 소스 파일을 변경하므로 개발 중에만 사용한다. [GitHub Actions](../.github/workflows/ci.yml)는 macOS 단일 작업으로 구성했다. Actions에서 사용자가 직접 실행하며, 실행 전 해당 계정의 사용량 한도를 확인한다. 원격으로 연구 데이터나 개인 설정을 보낼 필요가 없다.
+
+개발 브랜치의 0.2 후보에서 `update.sh`는 기본 브랜치 자동 전환을 거부한다. 승인 전에는 [후보 설치](installation.md)와 [전환 절차](migration.md)를 따른다. 업데이트가 관리 중인 서비스의 실행 계약을 바꾸는지 확인하고 각 서비스의 소유권 기록을 보존한다.
