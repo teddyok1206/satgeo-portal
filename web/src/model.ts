@@ -431,6 +431,22 @@ export function canonical(value: unknown): string {
   );
 }
 /** Only compare metrics with an explicit, matching evaluation contract. */
+/**
+ * Run declarations qualify experiment inputs. Unlabelled or redacted cohorts
+ * cannot support a ranking, even if both metric files use the same units.
+ */
+export function cohort(a: Experiment, b: Experiment, runA?: Run, runB?: Run) {
+  function ids(e: Experiment, run?: Run) {
+    const data = [...e.datasets, ...(run?.datasets || [])];
+    if (!data.length || data.some((v) => !v.trim() || v.includes('[비공개]'))) return;
+    return JSON.stringify([...new Set(data)].sort());
+  }
+  const left = ids(a, runA);
+  const right = ids(b, runB);
+  if (!left || !right) return '데이터셋 미확인';
+  if (left !== right) return '데이터셋 불일치';
+  return '';
+}
 export function verdict(a?: Metric, b?: Metric) {
   if (!a || !b) return '누락';
   if (

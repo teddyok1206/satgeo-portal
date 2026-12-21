@@ -1,9 +1,9 @@
-import {useState} from 'react';
+import {useState, useRef} from 'react';
 import {ArrowLeftRight, GitCompareArrows} from 'lucide-react';
 import {
   canonical,
   comparison,
-  comparisonImages,
+  cohort,
   defaultPair,
   link,
   result,
@@ -20,8 +20,8 @@ import {
   type Run,
 } from './model.ts';
 import {Empty, Head, RunSelect, Section, Select, Status, usePortal} from './ui.tsx';
-import {Figure} from './artifacts.tsx';
-import {ComparisonPanes} from './image-viewport.tsx';
+import {ComparisonPictures} from './comparison-pictures.tsx';
+import {useInstrument} from './readout.tsx';
 import {MetricValue} from './research.tsx';
 
 function Diff({
@@ -160,41 +160,37 @@ function Picker({side, onChange}: {side: Side; onChange: (next: Choice) => void}
           run={run}
           onChange={(run) => onChange({key: exp.key, run})}
         />
+        <a
+          className="topic clip"
+          title={title(exp)}
+          href={link('experiments', exp.key, {run: run?.run_id})}
+        >
+          실험 열기 ↗
+        </a>
       </div>
-      <a className="topic" href={link('experiments', exp.key, {run: run?.run_id})}>
-        {title(exp)}
-      </a>
     </div>
   );
 }
-function Pictures({exp, run, label}: Side) {
-  const all = comparisonImages(exp, run);
-  const [image, setImage] = useState(() => all[0]?.key || '');
-  const selected = all.find((item) => item.key === image);
-  return (
-    <div>
-      {image && !selected && (
-        <p role="status" className="hint" data-revision-changed="">
-          비교할 그림이 변경되었거나 누락되었습니다. 원본을 다시 확인하세요.
-        </p>
-      )}
-      {all.length ? (
-        <Select
-          title={'그림 ' + label}
-          value={selected?.key || ''}
-          empty={selected ? undefined : '비교할 그림 선택'}
-          options={all.map(({key, scope, file}) => [
-            key,
-            (scope || '공통') + ' · ' + file.title,
-          ])}
-          select={setImage}
-        />
-      ) : (
-        <Empty>미리 볼 그림이 없습니다.</Empty>
-      )}
-      {selected && <Figure file={selected.file} key={selected.key} />}
-    </div>
-  );
+function ComparisonFacts({a, b, reason}: {a: Side; b: Side; reason: string}) {
+  const describe = (s: Side) =>
+    [s.exp.experiment_id, s.run?.run_id || '실험 공통'].join(' · ');
+  const unit = (s: Side) =>
+    [
+      ...new Set(Object.values((s.run ?? s.exp).metrics).map((m) => m.unit || '단위 미기록')),
+    ].join(' · ') || '미기록';
+  useInstrument({
+    title: '실험 비교',
+    status: [describe(a), describe(b)],
+    values: [
+      ['기준 A', describe(a)],
+      ['비교 B', describe(b)],
+      ['단위 A', unit(a)],
+      ['단위 B', unit(b)],
+      ['입력', reason || '데이터셋 ID 일치'],
+      ['판정', '완료된 기록의 단위·평가 조건·목표 방향을 지표별로 대조합니다.'],
+    ],
+  });
+  return null;
 }
 export function Compare() {
   const {
@@ -202,6 +198,7 @@ export function Compare() {
     route: {query},
     checked,
   } = usePortal();
+  const area = useRef<HTMLDivElement>(null);
   if (!experiments.length) return <Empty>비교할 실험이 없습니다.</Empty>;
   const defaults = defaultPair(experiments);
   function side(i: number, label: string): Side | undefined {
@@ -228,14 +225,30 @@ export function Compare() {
     cb = {key: b.exp.key, run: b.run?.run_id};
   const left = result(a.exp, a.run),
     right = result(b.exp, b.run);
+  const reason = cohort(a.exp, b.exp, a.run, b.run);
   return (
     <>
+      <ComparisonFacts a={a} b={b} reason={reason} />
       <Head
         actions={
-          <a className="button" href={comparison(cb, ca)}>
-            <ArrowLeftRight />
-            순서 교환
-          </a>
+          <>
+            {!same(ca, cb) && (
+              <button
+                onClick={() => {
+                  area.current?.scrollIntoView({block: 'start'});
+                  area.current
+                    ?.querySelector<HTMLElement>('button, select')
+                    ?.focus({preventScroll: true});
+                }}
+              >
+                그림으로 이동
+              </button>
+            )}
+            <a className="button" href={comparison(cb, ca)}>
+              <ArrowLeftRight />
+              순서 교환
+            </a>
+          </>
         }
       >
         실험 비교
@@ -252,9 +265,10 @@ export function Compare() {
       ) : (
         <>
           <Section>정량 지표</Section>
-          <p className="subtle">
-            완료된 두 기록의 단위, 평가 조건, 목표 방향이 명시되고 일치할 때만 A 대비 B의
-            변화를 판정합니다.
+          <p className={reason ? 'hint' : 'subtle'}>
+            {reason
+              ? '판정 보류 · ' + reason + ' — 입력 데이터셋을 확인하세요.'
+              : 'A 대비 B · 입력 데이터셋 ID 일치 · 완료된 두 기록의 단위, 평가 조건, 목표 방향이 일치할 때만 판정합니다.'}
           </p>
           {(a.run || b.run) && (
             <>
@@ -262,7 +276,9 @@ export function Compare() {
               <MetricDiff
                 left={a.run?.metrics || {}}
                 right={b.run?.metrics || {}}
-                eligible={a.run?.status === 'completed' && b.run?.status === 'completed'}
+                eligible={
+                  !reason && a.run?.status === 'completed' && b.run?.status === 'completed'
+                }
               />
             </>
           )}
@@ -280,6 +296,7 @@ export function Compare() {
                 left={a.exp.metrics}
                 right={b.exp.metrics}
                 eligible={
+                  !reason &&
                   !a.run &&
                   !b.run &&
                   a.exp.status === 'completed' &&
@@ -288,11 +305,9 @@ export function Compare() {
               />
             </>
           )}
-          <Section>그림 비교</Section>
-          <ComparisonPanes name="pictures">
-            <Pictures key={JSON.stringify(ca)} {...a} />
-            <Pictures key={JSON.stringify(cb)} {...b} />
-          </ComparisonPanes>
+          <div ref={area} className="comparison-area">
+            <ComparisonPictures a={a} b={b} key={comparison(ca, cb)} />
+          </div>
           <Section>실험 노트</Section>
           <div className="split notes">
             {[a, b].map((s) => (

@@ -61,12 +61,23 @@ export function Figure({file, zoom = true}: {file: Artifact; zoom?: boolean}) {
 function FigureDialog({file, close}: {file: Artifact; close: () => void}) {
   const motion = useMotion();
   const [scale, setScale] = useState(100);
-  const [aspect, setAspect] = useState<number>();
+  const [size, setSize] = useState<{w: number; h: number}>();
+  const [pixels, setPixels] = useState(false);
+  const aspect = size && size.w / size.h;
+  function adjust(step: number) {
+    setPixels(false);
+    setScale(Math.min(400, Math.max(25, scale + step)));
+  }
   const image = useRef<HTMLImageElement>(null);
   const beforeFit = useRef<DOMRect | null>(null);
   const animation = useRef<Animation | undefined>(undefined);
 
   function fit() {
+    if (pixels) {
+      setPixels(false);
+      setScale(100);
+      return;
+    }
     if (scale === 100) return;
     if (motion.spatial && image.current)
       beforeFit.current = image.current.getBoundingClientRect();
@@ -92,19 +103,49 @@ function FigureDialog({file, close}: {file: Artifact; close: () => void}) {
 
   return (
     <Modal title={file.title} close={close} cls="lightbox">
-      <div className="row">
-        <span className="clip">{file.title}</span>
-        <button aria-label="축소" disabled={scale <= 25} onClick={() => setScale(scale - 25)}>
+      <div
+        className="row"
+        onKeyDown={(ev) => {
+          if (
+            ev.key === '0' &&
+            !ev.ctrlKey &&
+            !ev.altKey &&
+            !ev.metaKey &&
+            !ev.nativeEvent.isComposing
+          ) {
+            ev.preventDefault();
+            fit();
+          }
+        }}
+      >
+        <span className="clip" title={file.title}>
+          {file.title}
+        </span>
+        {size && (
+          <small title="서버가 제공한 미리보기 크기">
+            미리보기 {size.w} × {size.h} px
+          </small>
+        )}
+        {size && !/[.]svg$/i.test(file.path) && (
+          <button
+            aria-pressed={pixels}
+            title="미리보기 1픽셀을 1 CSS 픽셀로 표시합니다. 원본이 축소된 경우 원래 세부 정보는 복원되지 않습니다."
+            onClick={() => {
+              animation.current?.cancel();
+              setPixels(!pixels);
+              setScale(100);
+            }}
+          >
+            1:1
+          </button>
+        )}
+        <button aria-label="축소" disabled={scale <= 25} onClick={() => adjust(-25)}>
           <ZoomOut />
         </button>
-        <button aria-label="화면에 맞추기" title="화면에 맞추기" onClick={fit}>
-          {scale}%
+        <button aria-label="화면에 맞추기" title="화면에 맞추기 · 0" onClick={fit}>
+          {pixels ? '맞춤' : scale + '%'}
         </button>
-        <button
-          aria-label="확대"
-          disabled={scale >= 400}
-          onClick={() => setScale(scale + 25)}
-        >
+        <button aria-label="확대" disabled={scale >= 400} onClick={() => adjust(25)}>
           <ZoomIn />
         </button>
         <button aria-label="닫기" onClick={close}>
@@ -122,13 +163,14 @@ function FigureDialog({file, close}: {file: Artifact; close: () => void}) {
           src={api(file.id)}
           alt={file.title}
           onLoad={({currentTarget: img}) => {
-            if (img.naturalHeight) setAspect(img.naturalWidth / img.naturalHeight);
+            if (img.naturalHeight) setSize({w: img.naturalWidth, h: img.naturalHeight});
           }}
           style={{
-            width: scale + '%',
-            maxWidth: aspect
-              ? `calc(var(--zoom-height) * ${(aspect * scale) / 100})`
-              : undefined,
+            width: pixels ? size?.w : scale + '%',
+            maxWidth:
+              !pixels && aspect
+                ? `calc(var(--zoom-height) * ${(aspect * scale) / 100})`
+                : undefined,
           }}
         />
       </div>

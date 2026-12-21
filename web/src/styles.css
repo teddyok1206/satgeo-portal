@@ -1269,10 +1269,63 @@ td small {
 }
 .picker {
   display: grid;
-  gap: 10px;
+  gap: var(--space-2);
   align-content: start;
-  border-block: var(--stroke);
-  padding: 14px 0;
+  padding: var(--space-1) 0;
+}
+.picker .topic {
+  font-size: var(--control-size);
+  color: var(--soft);
+  margin-left: auto;
+}
+.picker .topic:hover {
+  color: var(--accent);
+}
+.comparison-area {
+  --paired-image-height: clamp(280px, calc(100vh - 315px), 1200px);
+  scroll-margin-top: 12px;
+}
+.shell[data-focused='true'] .comparison-area {
+  --paired-image-height: max(280px, calc(100vh - 255px));
+}
+.pair-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pair-toolbar .row {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.sync-caption {
+  margin-block: 0 var(--space-2);
+  font-size: var(--label-size);
+  color: var(--soft);
+}
+.pictures .image-surface {
+  border-radius: var(--radius-sm);
+}
+.pictures .module-image figcaption {
+  display: none;
+}
+.metrics td:not(:last-child),
+.metrics th:nth-child(2),
+.metrics th:nth-child(3) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.metrics td small {
+  overflow-wrap: anywhere;
+}
+.lightbox small {
+  white-space: nowrap;
+}
+@media (max-width: 740px) {
+  .lightbox > div > .row {
+    flex-wrap: wrap;
+  }
+  .lightbox .clip {
+    max-width: 42vw;
+  }
 }
 .picker b {
   color: var(--accent);
@@ -1290,7 +1343,8 @@ td small {
   margin-bottom: 8px;
 }
 .pictures .figure {
-  aspect-ratio: 1.4;
+  height: min(66vh, var(--paired-image-height));
+  min-height: 240px;
 }
 .pictures .figure img {
   height: 100%;
@@ -1787,7 +1841,7 @@ dialog::backdrop {
   display: block;
   max-width: 100%;
   max-height: 100%;
-  background: white;
+  background: var(--media);
   pointer-events: none;
 }
 .zoom-controls {

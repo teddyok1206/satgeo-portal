@@ -7,6 +7,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import {recall, remember} from './preferences.ts';
+import {useSave} from './use-save.ts';
 import {Minus, Plus, RotateCcw} from 'lucide-react';
 import {
   clampView,
@@ -75,6 +77,7 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
   const [failed, setFailed] = useState(false);
   const [size, setSize] = useState<{width: number; height: number}>();
   const [pointer, setPointer] = useState<string>();
+  const [decoded, setDecoded] = useState<{w: number; h: number}>();
   const raster =
     input.type === 'artifact' && /[.](?:png|jpe?g)$/i.test(input.artifact.path)
       ? input.artifact.id
@@ -146,7 +149,14 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
         data-zoom={zoom}
         data-pan-x={x}
         data-pan-y={y}
-        style={{height: expanded ? '66vh' : Number(config.height || 340)}}
+        style={{
+          height:
+            config.height === 'pair'
+              ? 'var(--paired-image-height)'
+              : expanded
+                ? '66vh'
+                : Number(config.height || 340),
+        }}
         ref={host}
         tabIndex={0}
         role="group"
@@ -227,12 +237,20 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
           draggable={false}
           src={'/api/artifacts/' + encodeURIComponent(file.id)}
           style={{transform: `translate(${x * 100}%,${y * 100}%) scale(${zoom})`}}
+          onLoad={({currentTarget: i}) => setDecoded({w: i.naturalWidth, h: i.naturalHeight})}
           onError={() => setFailed(true)}
         />
       </div>
       {size && (
         <small data-pixels="" className="subtle">
-          원본 {size.width} × {size.height} px · {pointer || '그림 위에서 좌표 확인'}
+          원본 {size.width} × {size.height} px
+          {decoded && (size.width !== decoded.w || size.height !== decoded.h) && (
+            <>
+              {' '}
+              · 축소본 {decoded.w} × {decoded.h} px
+            </>
+          )}
+          {' · '}브라우저 보간(auto) · {pointer || '그림 위에서 좌표 확인'}
         </small>
       )}
     </figure>
@@ -243,12 +261,20 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
 export function ComparisonPanes({
   name,
   children: [left, right],
+  memory,
 }: {
   name: string;
+  memory?: ModuleProps['memory'];
   children: [ReactNode, ReactNode];
 }) {
   const id = useId();
-  const [ratio, setRatio] = useState(50);
+  const [ratio, setRatio] = useState(() => {
+    const saved = memory && recall(memory.scope, 'split', memory.revision);
+    return typeof saved === 'number' && saved >= 20 && saved <= 80 ? saved : 50;
+  });
+  useSave(memory?.revision || id, ratio, () => {
+    if (memory) remember(memory.scope, 'split', memory.revision, ratio);
+  });
   function move(value: number) {
     // A whole percentage would make the divider jump on wide displays.
     setRatio(Math.round(Math.min(80, Math.max(20, value)) * 100) / 100);
