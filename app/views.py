@@ -82,8 +82,8 @@ def _manifest(directory: Path) -> Record:
     return {key: data[key] for key in fields}
 
 
-def registry() -> dict[str, Record]:
-    """Read trusted local build manifests without importing any renderer code."""
+def builtins() -> dict[str, Record]:
+    """Load only bundled manifest data, independent of the current private profile."""
     modules = {}
     try:
         with safe.directory(MODULES) as fd, os.scandir(fd) as entries:
@@ -98,8 +98,14 @@ def registry() -> dict[str, Record]:
         except (KeyError, OSError, TypeError, ValueError, SchemaError):
             # A reference to this unavailable module gets its own panel error.
             continue
+    return modules
+
+
+def registry() -> dict[str, Record]:
+    """Read trusted local build manifests without importing any renderer code."""
     from app import extensions
 
+    modules = builtins()
     for key, item in extensions.active().items():
         modules.setdefault(key, item)
     return modules
@@ -164,6 +170,11 @@ def validate_view(path: Path) -> None:
     except OSError as exc:
         raise ValueError("View 파일을 안전하게 열 수 없습니다.") from exc
     modules = registry()
+    overlays = settings.OVERLAYS
+    if overlays is not None and path.is_relative_to(overlays):
+        relative = path.relative_to(overlays).as_posix()
+        validate_overlay(relative, overlays, settings.ROOT, modules, {})
+        return
     for tab in layer.get("tabs", []):
         for panel in tab.get("panels", []):
             if "module" in panel:
@@ -221,41 +232,188 @@ def _merge(
 
 
 def _layers(
-    root: Path, project: Record, exp: Record, run: Record | None, views: Path
+    root: Path | None,
+    project: Record,
+    exp: Record,
+    run: Record | None,
+    views: Path,
+    *,
+    overlay_dir: Path | None = None,
 ) -> Iterator[tuple[str, Path, str]]:
     """Pair each research declaration with its portal-only overlay."""
     yield "portal", views, "default.yaml"
     overlays: Path | None = views
     if views == PORTAL / "views":
         overlays = settings.OVERLAYS if root == settings.ROOT else None
+    if overlay_dir is not None:
+        overlays = overlay_dir
     physical = project["path"]
     overlay = "projects/" + project["id"]
-    folder = exp["path"]
+    folder = exp.get("path", "")
     if "legacy_path" in project and folder.startswith(project["legacy_path"] + "/"):
         physical = project["legacy_path"]
     is_study = folder.startswith(physical + "/experiments/")
-    yield "project", root, physical + "/view.yaml"
+    if root is not None:
+        yield "project", root, physical + "/view.yaml"
     if overlays is not None:
         yield "project", overlays, overlay + "/view.yaml"
     if series := exp.get("series_id"):
         subpath = "/series/" + series + "/view.yaml"
-        if is_study:
+        if root is not None and (is_study or "experiment_id" not in exp):
             yield "series", root, physical + subpath
         if overlays is not None:
             yield "series", overlays, overlay + subpath
+    if "experiment_id" not in exp:
+        return
     overlay += "/experiments/" + exp["experiment_id"]
-    if is_study:
+    if root is not None and is_study:
         yield "experiment", root, folder + "/view.yaml"
     if overlays is not None:
         yield "experiment", overlays, overlay + "/view.yaml"
     if run:
         run_id = run["run_id"]
-        if is_study:
+        if root is not None and is_study:
             directory = folder + "/runs/" + run_id
             directory = run.get("legacy_path", directory)
             yield "run", root, directory + "/view.yaml"
         if overlays is not None:
             yield "run", overlays, overlay + "/runs/" + run_id + "/view.yaml"
+
+
+class ViewIssue(ValueError):
+    """A validation diagnostic that discloses only schema-checked tab/panel IDs."""
+
+
+def _apply(tabs: list[Record], defaults: list[Record], layer: Record, label: str) -> list[Record]:
+    """Use the same inheritance and reset semantics for runtime and recovery."""
+    return _merge(defaults if layer.get("reset") else tabs, layer.get("tabs", []), label, tabs=True)
+
+
+def _declarations(root: Path, project: str) -> dict[str, Record]:
+    """Read only metadata for this project, never an adapter, result or asset.
+
+    Series are explicit. Folder names, experiment numbers and directory order
+    cannot identify the series. Duplicate declarations cannot select a parent.
+    """
+    directory = f"projects/{project}/experiments"
+    entries: dict[str, Record] = {}
+    try:
+        with safe.directory(root / directory) as fd, os.scandir(fd) as listing:
+            for entry in listing:
+                if not contract.visible(entry.name) or not entry.is_dir(follow_symlinks=False):
+                    continue
+                path = f"{directory}/{entry.name}"
+                try:
+                    data = contract.read_record(root, path + "/experiment.yaml")
+                except FileNotFoundError:
+                    continue
+                key = data.get("experiment_id")
+                series = data.get("series_id")
+                if not isinstance(key, str) or data.get("project_id") != project or key in entries:
+                    raise ValueError("실험 선언의 ID와 중복 여부를 확인하세요.")
+                if series and (
+                    not isinstance(series, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", series)
+                ):
+                    raise ValueError("시리즈 ID가 잘못됐습니다.")
+                entries[key] = {"path": path, "series_id": series}
+    except FileNotFoundError:
+        pass
+    return entries
+
+
+def _validate_panel(panel: Record, modules: Record) -> None:
+    """Check names and static input kinds without opening any result file."""
+    manifest, _ = _configuration(panel, modules)
+    inputs = panel.get("inputs", {})
+    if manifest["inputs"].keys() - inputs.keys():
+        raise ValueError("Missing module inputs")
+    accepted = manifest["inputs"] | manifest["optional_inputs"]
+    for key, ref in inputs.items():
+        if ref == "metrics" and "metrics" not in accepted[key]:
+            raise ValueError("Unexpected metrics input")
+        if ref.startswith("image:") and "image" not in accepted[key]:
+            raise ValueError("Unexpected image input")
+
+
+def validate_overlay(
+    relative: str,
+    overlays: Path,
+    study: Path | None,
+    modules: Record,
+    declarations: dict[str, dict[str, Record]],
+) -> None:
+    """Check a target overlay after merging the available parent chain.
+
+    Args:
+        relative: The overlay path beneath the profile's views directory.
+        overlays: Approved local or staged overlay root.
+        study: Explicitly allowed study, never a root obtained from a ZIP.
+        modules: Inert bundled and verified private manifests.
+        declarations: One metadata map per project within this single preflight.
+
+    Raises:
+        ViewIssue: A panel is invalid or its parent is unresolved.
+        ValueError: A path or layer is invalid.
+    """
+    parts = safe.parts(relative)
+    if (
+        len(parts) not in (3, 5, 7)
+        or parts[0] != "projects"
+        or parts[-1] != "view.yaml"
+        or len(parts) > 3
+        and parts[2] not in {"series", "experiments"}
+        or len(parts) == 7
+        and (parts[2] != "experiments" or parts[4] != "runs")
+    ):
+        raise ValueError("지원하지 않는 View 경로입니다.")
+    pid = parts[1]
+    project = dict(id=pid, path="projects/" + pid)
+    exp: Record = {}
+    run = None
+    if len(parts) > 3:
+        if parts[2] == "series":
+            exp["series_id"] = parts[3]
+        else:
+            exp["experiment_id"] = parts[3]
+            if study is not None:
+                if pid not in declarations:
+                    declarations[pid] = _declarations(study, pid)
+                exp.update(declarations[pid].get(parts[3], {}))
+            if len(parts) == 7:
+                run = {"run_id": parts[5]}
+    tabs: list[Record] = []
+    defaults: list[Record] = []
+    for scope, base, name in _layers(
+        study, project, exp, run, PORTAL / "views", overlay_dir=overlays
+    ):
+        try:
+            layer = _parse(safe.read_bytes(base, name, LIMIT))
+        except FileNotFoundError:
+            if scope == "portal" or (base == overlays and name == relative):
+                raise
+            continue
+        try:
+            tabs = _apply(tabs, defaults, layer, name)
+        except ValueError as exc:
+            ids = [
+                t["id"] + "/" + p["id"] for t in layer.get("tabs", []) for p in t.get("panels", [])
+            ]
+            raise ViewIssue(
+                f"View 상속 미확인 · {scope} · {', '.join(ids[:8]) or '탭'} · "
+                "상위 선언과 --root를 확인하세요. 적용 보류."
+            ) from exc
+        if scope == "portal":
+            defaults = tabs
+    for tab in tabs:
+        for panel in tab["panels"]:
+            try:
+                _validate_panel(panel, modules)
+            except ValueError as exc:
+                raise ViewIssue(
+                    f"View 설정 미확인 · {tab['id']}/{panel['id']} · "
+                    "모듈 버전·설정·입력과 상위 선언을 확인하세요. 적용 보류."
+                ) from exc
 
 
 def _input(ref: str, accepted: list[str], results: list[Record]) -> str:
@@ -354,9 +512,7 @@ def resolve(
         try:
             raw = safe.read_bytes(base, path, LIMIT)
             layer = _parse(raw)
-            tabs = _merge(
-                defaults if layer.get("reset") else tabs, layer.get("tabs", []), label, tabs=True
-            )
+            tabs = _apply(tabs, defaults, layer, label)
             if scope == "portal":
                 defaults = deepcopy(tabs)
             sources.append(dict(scope=scope, path=label, sha256=hashlib.sha256(raw).hexdigest()))

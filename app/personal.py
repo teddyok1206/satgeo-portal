@@ -200,7 +200,7 @@ def _verify(files: Files) -> None:
         _screen(path, raw)
 
 
-def _consumers(staged: Path, files: Files) -> None:
+def _consumers(staged: Path, files: Files, study: Path | None) -> None:
     """Validate the staged tree without running code, mounting media or probing services."""
     config = staged / "config"
     profile = contract.read_record(config, "portal.yaml")
@@ -238,34 +238,18 @@ def _consumers(staged: Path, files: Files) -> None:
     except ValueError as exc:
         raise _ProfileIssue("서비스 ID·포트 중복과 의존 관계, 관리 정책을 확인하세요.") from exc
     try:
-        _check_views(staged, files)
+        _check_views(staged, files, study)
+    except views.ViewIssue as exc:
+        raise _ProfileIssue(str(exc)) from exc
     except extensions.INVALID as exc:
         raise _ProfileIssue("View 크기와 모듈 등록, 버전 및 입력 설정을 확인하세요.") from exc
 
 
-def _overlay_panels(layer: Record) -> Iterator[tuple[Record, bool]]:
-    """Yield panels and whether all their inputs are knowable without a study."""
-    tabs = layer.get("tabs", [])
-    if layer.get("reset"):
-        default = views._parse(safe.read_bytes(views.PORTAL / "views", "default.yaml", views.LIMIT))
-        inherited = views._merge([], default.get("tabs", []), "portal", tabs=True)
-        tabs = views._merge(inherited, tabs, "overlay", tabs=True)
-    for tab in tabs:
-        complete = bool(layer.get("reset") or tab.get("replace"))
-        if tab.get("replace"):
-            # Tab position depends on unknown siblings, but the new contents stand alone.
-            replacement = {k: v for k, v in tab.items() if k not in {"position", "replace"}}
-            tab = views._merge([], [replacement], "overlay", tabs=True)[0]
-        for panel in tab.get("panels", []):
-            yield panel, complete or bool(panel.get("replace"))
-
-
-def _check_views(staged: Path, files: Files) -> None:
-    """Validate overlays against built-in and staged manifests only."""
+def _check_views(staged: Path, files: Files, study: Path | None) -> None:
+    """Validate overlays against inert bundled and staged manifests only."""
     config = staged / "config"
-    # Approved content is validated as inert data even while the pins are disabled.
-    modules = {}
-    expected = set()
+    modules = views.builtins()
+    expected: set[str] = set()
     for row in extensions.entries(config)["modules"]:
         key = row["id"]
         if row["enabled"] or (views.MODULES / key).exists():
@@ -277,34 +261,18 @@ def _check_views(staged: Path, files: Files) -> None:
         )
     if expected != {name for name in files if MODULE.fullmatch(name)}:
         raise ValueError("Unregistered code")
-    for name in files:
-        if not VIEW.fullmatch(name):
-            continue
-        layer = views._parse(safe.read_bytes(staged, name, views.LIMIT))
-        for panel, complete in _overlay_panels(layer):
-            module = panel.get("module")
-            if not module:
-                if complete:
-                    raise ValueError("Missing module")
-                continue  # Partial override, resolved with the study after installation.
-            if module not in modules:
-                if not views.ID.fullmatch(module) or not (views.MODULES / module).is_dir():
-                    raise ValueError("Unknown module")
-                modules[module] = views._manifest(views.MODULES / module)
-            manifest, _ = views._configuration(panel, modules)
-            inputs = panel.get("inputs", {})
-            if complete and manifest["inputs"].keys() - inputs.keys():
-                raise ValueError("Missing module inputs")
-            accepted = manifest["inputs"] | manifest["optional_inputs"]
-            for key, ref in inputs.items():
-                if ref == "metrics" and "metrics" not in accepted[key]:
-                    raise ValueError("Unexpected metrics input")
-                if ref.startswith("image:") and "image" not in accepted[key]:
-                    raise ValueError("Unexpected image input")
+    declarations: dict[str, dict[str, Record]] = {}
+    for name in sorted(files):
+        if VIEW.fullmatch(name):
+            views.validate_overlay(
+                name.removeprefix("config/views/"), config / "views", study, modules, declarations
+            )
 
 
 @contextlib.contextmanager
-def _staged(files: Files, parent: Path | None = None) -> Iterator[Path]:
+def _staged(
+    files: Files, parent: Path | None = None, *, study: Path | None = None
+) -> Iterator[Path]:
     """Run the same preflight for inventory, export, read, preview and apply."""
     _verify(files)
     with tempfile.TemporaryDirectory(dir=parent) as temp:
@@ -317,7 +285,7 @@ def _staged(files: Files, parent: Path | None = None) -> Iterator[Path]:
                 stream.write(data)
             dest.chmod(0o600)
         (staged / "config").chmod(0o700)
-        _consumers(staged, files)
+        _consumers(staged, files, study)
         for name, data in files.items():
             if safe.read_bytes(staged, name, len(data)) != data:
                 raise ValueError("Staged profile changed")
@@ -346,7 +314,7 @@ def inventory() -> Files:
             for name, size in extensions.FILES.items():
                 path = (module / name).relative_to(base).as_posix()
                 files[path] = safe.read_bytes(base, path, size)
-    with _staged(files):
+    with _staged(files, study=settings.ROOT if settings.PRIVATE else None):
         return files
 
 
@@ -380,12 +348,12 @@ def export(path: Path) -> None:
             for name, data in files.items():
                 stream.writestr(name, data)
         archive.chmod(0o600)
-        if read(archive) != files:
+        if read(archive, study=settings.ROOT if settings.PRIVATE else None) != files:
             raise ValueError("Archive verification failed")
         os.link(archive, target)
 
 
-def read(path: Path) -> Files:
+def read(path: Path, *, study: Path | None = None) -> Files:
     """Verify a bounded ZIP without trusting member paths or extracting any files."""
     target = _target(path)
     raw = safe.read_bytes(target.parent, target.name, MAX_ARCHIVE)
@@ -410,7 +378,7 @@ def read(path: Path) -> Files:
     manifest = json.loads(files.pop("manifest.json"), object_pairs_hook=contract._unique)
     if not contract.same_values(manifest, _manifest(files)):
         raise ValueError("Manifest mismatch")
-    with _staged(files):
+    with _staged(files, study=study):
         return files
 
 
@@ -436,20 +404,21 @@ def _occupied() -> bool:
 
 def restore(path: Path, root: str | None, *, apply: bool = False) -> list[str]:
     """Preview a new profile, then atomically install only on a fresh checkout."""
-    files = read(path)
+    study = settings.local_root(root) if root is not None else None
+    files = read(path, study=study)
     profile = contract.parse_record(files[PROFILE], PROFILE)
-    if root is not None:
-        profile.update(mode="research", root=str(settings.local_root(root)))
+    if study is not None:
+        profile.update(mode="research", root=str(study))
         files[PROFILE] = _encode_change(PROFILE, profile)
     settings.select(profile)
     if not apply:
-        with _staged(files):
+        with _staged(files, study=study):
             return sorted(files)
     target = settings.LOCAL
     with safe.directory(target.parent) as parent:
         fcntl.flock(parent, fcntl.LOCK_EX)
         before = _destination()
-        with _staged(files, target.parent) as staged:
+        with _staged(files, target.parent, study=study) as staged:
             settings.select(profile)
             if _destination() != before:
                 raise FileExistsError("Local profile changed")
@@ -478,7 +447,12 @@ def _cli(args: argparse.Namespace) -> int:
         else:
             if args.operation == "personal-export":
                 export(args.archive)
-            files = read(args.archive) if args.archive else inventory()
+            study = (
+                settings.ROOT if settings.PRIVATE and args.operation == "personal-export" else None
+            )
+            if getattr(args, "root", None):
+                study = settings.local_root(args.root)
+            files = read(args.archive, study=study) if args.archive else inventory()
             names = sorted(files)
             print(f"개인 설정 {len(names)}건 · 내용 및 무결성 확인")
         print("\n".join(names))
@@ -509,7 +483,8 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
     for op in ("personal-check", "personal-export", "personal-import"):
         sub = commands.add_parser(op)
         sub.add_argument("archive", type=Path, nargs="?" if op == "personal-check" else None)
-        if op == "personal-import":
+        if op in ("personal-import", "personal-check"):
             sub.add_argument("--root")
+        if op == "personal-import":
             sub.add_argument("--apply", action="store_true")
         sub.set_defaults(func=_cli)

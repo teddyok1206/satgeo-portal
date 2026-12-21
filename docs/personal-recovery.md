@@ -30,7 +30,11 @@ Git에서 소프트웨어를 복원해도 개인 장치의 연구 연결 정보�
 
 내보내기, ZIP 검사, 미리보기, 적용은 같은 임시 검증 절차를 거친다. 자동 감지 설정과 저장 위치를 읽고 서비스 ID·포트 중복, 앱과 서비스 간 참조, 관리 정책의 대상, 모듈 선언과 코드 해시를 확인한다. 개인 View는 문서당 96 KiB 한도를 지키는지, 명시된 모듈 이름·버전·설정이 기본 모듈 또는 보존한 개인 모듈과 맞는지 검사한다. 잘못된 등록이나 설정을 고친 뒤 새 이름으로 내보낸다.
 
-검사 중 서비스 접속, 개인 코드 실행과 외장장치 조회는 하지 않는다. 이동 전 루트가 없어도 ZIP의 구성을 확인할 수 있다. 실제 연구 폴더의 파일, 상속받는 부분 설정, 입력 데이터의 가용성은 새 루트를 연결하고 필요한 모듈을 다시 허용한 뒤 확인한다. 특히 `./portal inspect-view PROJECT/EXPERIMENT --run RUN`의 탭·패널·입력과 설정값, 자동 감지 상태, 저장 위치를 이전 설치와 대조한다.
+검사는 서비스에 접속하거나 개인 코드를 실행하지 않는다. 화면은 포털 기본값에서 프로젝트, 시리즈, 실험, 실행 순으로 합친다. 각 단계의 연구 설정 뒤에 개인 오버레이를 적용한다. 같은 모듈 이름을 반복하거나 생략한 패치는 부모의 입력과 설정을 이어받는다. 교체, 삭제, 재설정과 기본값은 실제 화면과 같은 병합 규칙을 쓴다. 최종 패널별로 버전, 필수 입력, 정적 입력 종류와 설정 스키마를 검사한다. 개인 모듈은 비활성 상태로 선언과 해시만 읽는다.
+
+- 내보내기는 현재 연결한 로컬 연구 루트를 사용한다. ZIP 검사와 가져오기는 직접 지정한 `--root`에서만 연구 설정과 실험 선언을 읽는다. 검사 중 해당 프로젝트의 실험 선언만 한 단계씩 확인하고 폴더 이름이나 번호로 시리즈를 추정하지 않는다.
+- `personal-check ZIP`은 ZIP만으로 해석 가능한 범위를 확인한다. 상위 패널을 특정할 수 없거나 설정이 유효하지 않으면 탭과 패널 ID를 표시하고 적용을 보류한다. 새 루트에서 `personal-check ZIP --root "$NEW_ROOT"`로 다시 검사한다. 실제로 사용할 루트에서 미리보기와 적용도 같은 `--root`로 실행한다.
+- 이 절차에서는 실제 입력 파일을 열지 않는다. 연결과 필요한 코드 검토가 끝나면 `./portal inspect-view PROJECT/EXPERIMENT --run RUN`의 탭·패널·입력과 설정값, 자동 감지 상태, 저장 위치를 이전 설치와 대조한다.
 
 이전 후보의 정상적인 버전 1 ZIP도 읽는다. 이전 내보내기 과정에서 숫자가 이미 문자열로 변했거나 파일 크기가 소비자의 한도를 초과한 경우 원본에서 다시 내보낸다. 원본이 없으면 보관해 둔 설정과 대조한다. 복원 도구는 손실된 숫자를 추정해 고치지 않는다.
 
@@ -42,7 +46,7 @@ Git에서 소프트웨어를 복원해도 개인 장치의 연구 연결 정보�
 2. 현재 컴퓨터의 연구 디렉터리를 `NEW_ROOT`로 지정하고 다음 절차를 따른다. `--root`를 생략하면 기록된 루트를 사용한다. 상대경로는 새 설치 폴더 기준이다.
 
 ```sh
-./portal personal-check ../portal-profile-v01.zip
+./portal personal-check ../portal-profile-v01.zip --root "$NEW_ROOT"
 ./portal personal-import ../portal-profile-v01.zip --root "$NEW_ROOT"
 ./portal personal-import ../portal-profile-v01.zip --root "$NEW_ROOT" --apply
 ./portal module-list
@@ -55,6 +59,6 @@ Git에서 소프트웨어를 복원해도 개인 장치의 연구 연결 정보�
 
 ## 재현 시험
 
-PORTAL 환경에서 `python -m pytest -q tests/test_personal.py tests/test_extensions.py tests/test_recovery_rc2.py`를 실행한다. 기존 파일과 설정 충돌, 무결성 오류, 링크, 민감정보 및 신뢰 해제를 합성 자료로 검사한다. 재설치·새 루트 연결과 브라우저 검증은 `python -I scripts/extension_check.py`로 진행한다. 이 시험은 npm 캐시와 Chrome을 사용한다.
+PORTAL 환경에서 `python -m pytest -q tests/test_personal.py tests/test_extensions.py tests/test_recovery_rc2.py tests/test_daily_recovery.py`를 실행한다. 기존 파일과 설정 충돌, 무결성 오류, 링크, 민감정보 및 신뢰 해제를 합성 자료로 검사한다. 재설치·새 루트 연결과 브라우저 검증은 `python -I scripts/extension_check.py`로 진행한다. 이 시험은 npm 캐시와 Chrome을 사용한다.
 
 개인 어댑터는 복원 직후 활성화되지 않는다. 이때 독립적으로 해석할 수 있도록 외부 장치 매핑은 자체 title을 포함해야 하며 internal에는 volume_name을 지정할 수 없다. 기존 어댑터에만 제목이 있으면 원본을 확인해 개인 설정에 제목을 보완한 후 다시 검사한다. 상위 프로젝트의 입력이나 파일 가용성은 복원 후 해당 루트에서 확인한다. 프로젝트의 예약 원장과 연구 자료는 개인 ZIP에 포함되지 않는다.
