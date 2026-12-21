@@ -26,7 +26,7 @@ def portal_only(route: Route) -> None:
         request.method != "GET"
         or not request.url.startswith(BASE)
         or not (
-            url.path in {"/", "/api/catalog", "/api/services"}
+            url.path in {"/", "/api/catalog", "/api/services", "/api/index"}
             or url.path.startswith(("/assets/", "/api/artifacts/"))
         )
     ):
