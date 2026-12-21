@@ -1,3 +1,4 @@
+import {destination} from './collection.tsx';
 import {type CSSProperties, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
@@ -94,6 +95,8 @@ import './motion.css';
 import './graph-motion.css';
 import './viewer-motion.css';
 import './status-motion.css';
+import './collection.css';
+import './science/science.css';
 
 const pages: [string, string, LucideIcon][] = [
   ['overview', '연구 개요', LayoutDashboard],
@@ -427,6 +430,16 @@ function SearchBox({close}: {close: () => void}) {
         kind: 'project',
         url: link('projects', p.id),
       })),
+      ...(catalog.collections || []).flatMap((c) =>
+        c.entries.flatMap((e) =>
+          e.views.map((v) => ({
+            title: v.label,
+            info: (e.key?.split('/').pop() || c.title) + ' / ' + e.title + ' / ' + v.type,
+            kind: '분석',
+            url: destination(c, e, v.id),
+          })),
+        ),
+      ),
       ...data.applications.map((app) => ({
         title: app.title,
         info: app.id,
@@ -648,6 +661,8 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
     view.id,
     view.query.get('run'),
     view.query.get('tab'),
+    view.query.get('view'),
+    view.query.get('entry'),
     view.query.get('device'),
     view.query.get('artifact'),
   ];

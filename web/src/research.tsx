@@ -1,3 +1,4 @@
+import {Analysis, CollectionLinks, SharedEntry, collectionFor} from './collection.tsx';
 import {useFilePage} from './file-page.ts';
 import {AreaOverview} from './applications.tsx';
 import {useState} from 'react';
@@ -288,6 +289,7 @@ export function ProjectPage({project}: {project?: Project}) {
 }
 export function Experiments() {
   const {catalog, route, updateQuery} = usePortal();
+  if (route.query.has('collection')) return <SharedEntry route={route} catalog={catalog} />;
   const q = route.query.get('q') || '';
   const project = route.query.get('project') || '',
     series = route.query.get('series') || '',
@@ -320,6 +322,7 @@ export function Experiments() {
   return (
     <>
       <Head>실험</Head>
+      <CollectionLinks />
       <div className="filters row wrap">
         <label className="filter row">
           <Search />
@@ -415,7 +418,7 @@ function RevisionNotice({revision}: {revision: string}) {
 }
 
 export function Detail({experiment: e}: {experiment?: Experiment}) {
-  const {route} = usePortal();
+  const {route, catalog} = usePortal();
   if (!e) return <Empty>등록되지 않은 실험입니다.</Empty>;
   const run = selectRun(e, route.query.get('run'));
   if (!run && route.query.get('run'))
@@ -425,9 +428,12 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
       </Empty>
     );
   const data = result(e, run);
-  const tab = route.query.get('tab') || 'summary';
+  const analysis = collectionFor(catalog, e.key);
   const requestedView = run?.view || e.view;
   const view = requestedView?.schema_version === 1 ? requestedView : undefined;
+  const tab =
+    route.query.get('tab') ||
+    (view?.default_tab ? 'view:' + view.default_tab : analysis ? 'analysis' : 'summary');
   const custom = view?.tabs.find((item) => viewID(item) === tab);
   const extensions =
     view?.tabs.map((item): [string, string] => [viewID(item), item.title]) || [];
@@ -467,6 +473,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
       <Tabs
         selected={tab}
         items={[
+          ...(analysis ? [['analysis', '분석'] as [string, string]] : []),
           ['summary', '개요'],
           ['results', '결과물 ' + refs.length],
           ['metrics', '지표'],
@@ -489,6 +496,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
         </aside>
       )}
       <RevisionNotice key={run?.run_id || ''} revision={revision} />
+      {tab === 'analysis' && analysis && <Analysis {...analysis} />}
       {view && custom && (
         <VisualTab
           key={JSON.stringify([
@@ -503,12 +511,14 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           view={view}
         />
       )}
-      {!custom && !['summary', 'results', 'metrics', 'config', 'related'].includes(tab) && (
-        <Empty>
-          현재 실행에서 찾을 수 없는 탭입니다.{' '}
-          <a href={change(route, {tab: 'summary'})}>기본 화면 열기</a>
-        </Empty>
-      )}
+      {!custom &&
+        !(analysis && tab === 'analysis') &&
+        !['summary', 'results', 'metrics', 'config', 'related'].includes(tab) && (
+          <Empty>
+            현재 실행에서 찾을 수 없는 탭입니다.{' '}
+            <a href={change(route, {tab: 'summary'})}>기본 화면 열기</a>
+          </Empty>
+        )}
       {view && <Inspector view={view} />}
       {requestedView && !view && (
         <p className="hint">이 보기 설정 버전을 지원하지 않아 기본 화면만 제공합니다.</p>

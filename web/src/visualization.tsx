@@ -62,7 +62,8 @@ function Body({
   const {level, spatial, visible, duration, distance, feedback} = useMotion();
   const module = registry.get(panel.module);
   const Renderer = renderers.get(panel.module);
-  if (panel.error) return <Failure message={panel.error} />;
+  if (panel.error)
+    return <Failure message={panel.origin + ' · ' + panel.id + ' · ' + panel.error} />;
   if (!module || !Renderer) return <Failure message="빌드에 등록되지 않은 모듈입니다." />;
   const {manifest} = module;
   const version = view.versions[panel.module];
@@ -179,6 +180,11 @@ export function Inspector({view}: {view: ResolvedView}) {
           {msg}
         </p>
       ))}
+      {view.default_tab && (
+        <p>
+          첫 탭 <code>{view.default_tab}</code> · {view.default_origin}
+        </p>
+      )}
       <h3>설정 출처</h3>
       <ol>
         {view.sources.map((item, i) => (

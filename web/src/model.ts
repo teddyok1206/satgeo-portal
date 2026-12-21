@@ -94,6 +94,8 @@ export type Storage = {
   missing: string[];
 };
 export type Catalog = {
+  collections?: import('./collection.tsx').Collection[];
+  snapshot_at?: string;
   publications?: import('./publications.tsx').Publication[];
   compact?: boolean;
   workspace?: string;

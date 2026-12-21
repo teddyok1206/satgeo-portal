@@ -1,0 +1,24 @@
+{
+  "id": "collection-panel",
+  "name": "Collection panel",
+  "version": "1.0.0",
+  "entry": "index.tsx",
+  "description": "로컬에서 승인한 분석 컬렉션의 보기를 패널에 연결합니다.",
+  "inputs": {},
+  "optional_inputs": {},
+  "interactions": [],
+  "dependencies": [],
+  "defaults": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["collection", "entry", "view"],
+    "properties": {
+      "collection": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+      "entry": {"type": "string", "minLength": 1, "maxLength": 128},
+      "view": {"type": "string", "minLength": 1, "maxLength": 180},
+      "title": {"type": "string", "maxLength": 120}
+    }
+  },
+  "error_handling": "panel"
+}

@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {collectionFor, destination} from './collection.tsx';
 import {useMotion} from './motion/provider.tsx';
 import {play} from './motion/transitions.ts';
 import {
@@ -341,12 +342,17 @@ export function Preview({file}: {file: Artifact}) {
   );
 }
 export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
-  const {route} = usePortal();
+  const {route, catalog} = usePortal();
+  const analysis = collectionFor(catalog, exp.key);
   const filter = route.query.get('kind') || '';
   const all = [...(run?.artifacts || []), ...exp.artifacts];
   const {entries: files, index, selected} = browserFiles(exp, run, route.query);
   const id = route.query.get('artifact');
   const file = selected?.file;
+  const view =
+    file && !selected?.scope
+      ? analysis?.entry.views.find((v) => v.artifact === file.id)
+      : undefined;
   const jump = (item: typeof selected) =>
     change(route, {
       artifact: item.file.id,
@@ -411,6 +417,9 @@ export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
           </button>
         </div>
       </div>
+      {view && analysis && (
+        <a href={destination(analysis.collection, analysis.entry, view.id)}>분석에서 보기</a>
+      )}
       <Preview key={file.id} file={file} />
       <div className="file-list">
         {files.map(({file: f, scope, key}, i) => (
