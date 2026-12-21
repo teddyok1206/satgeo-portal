@@ -1,5 +1,6 @@
 """Detached foreground service supervision with durable, scoped ownership receipts."""
 
+import asyncio
 import contextlib
 import fcntl
 import os
@@ -89,6 +90,16 @@ def _inode(info: os.stat_result) -> list[int]:
     if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
         raise Denied("작업 접수 잠금 권한 오류")
     return [info.st_dev, info.st_ino]
+
+
+def _idle(result: Record) -> bool:
+    """Require an explicit idle result. Missing, false and zero-like values differ."""
+    return (
+        result.get("status") == "running"
+        and result.get("responding") is True
+        and type(result.get("jobs")) is int
+        and result["jobs"] == 0
+    )
 
 
 def _validate_pid(root: Path, service: Record) -> None:
@@ -212,6 +223,20 @@ class Detached:
         except (psutil.NoSuchProcess, ProcessLookupError):
             return None
 
+    def _check_gate(self, state: Record, marker: bytes = b"") -> None:
+        """Check a generation's current path without changing work admission."""
+        try:
+            name = _gate_name(self.sid, state["generation"])
+            with safe.opened(self.folder, name) as (fd, info):
+                if (
+                    _inode(info) != state.get("job_gate")
+                    or info.st_size != len(marker)
+                    or os.read(fd, len(marker) + 1) != marker
+                ):
+                    raise Denied("작업 접수 잠금이 교체됐거나 닫혀 있습니다.")
+        except (KeyError, OSError, TypeError, ValueError):
+            raise Denied("작업 접수 잠금을 확인할 수 없습니다.") from None
+
     def describe(self, observation: Record) -> Record:
         """Overlay transient and failure states without overriding failed identity checks."""
         try:
@@ -259,18 +284,23 @@ class Detached:
                     verified=False,
                     error="등록 서비스와 관리 프로세스가 다릅니다.",
                 )
-            jobs = "jobs" in self.service["capabilities"]
-            normal = not jobs or (
-                result.get("verified")
-                and result.get("status") == "running"
-                and result.get("started_at") == state["started"]
-                and result.get("jobs") == 0
-                and "job_gate" in state
-            )
-            if last != "STOPPING" and normal:
+            if "jobs" in self.service["capabilities"]:
+                try:
+                    self._check_gate(state)
+                except Denied as error:
+                    managed["reason"] = str(error)
+                else:
+                    if (
+                        result.get("verified") is not True
+                        or result.get("pid") != proc.pid
+                        or result.get("started_at") != state["started"]
+                        or not _idle(result)
+                    ):
+                        managed["reason"] = (
+                            "작업이 없음을 확인할 수 없어 종료와 재시작을 보류합니다."
+                        )
+            if last != "STOPPING" and "reason" not in managed:
                 managed["actions"] = [a for a in permissions if a in ("stop", "restart")]
-            elif jobs and not result.get("jobs"):
-                managed["reason"] = "작업 확인이 필요합니다. 종료와 재시작을 보류합니다."
         else:
             if observed == "stopped" and last in (
                 "STARTING",
@@ -289,7 +319,8 @@ class Detached:
             else:
                 if observed == "stopped":
                     managed["actions"] = ["start"]
-        self._record_health(result["status"])
+        if "checked_at" not in observation:
+            self._record_health(result["status"])
         return result
 
     def _reap(self, child: subprocess.Popen, generation: str, once: bool) -> None:
@@ -403,18 +434,15 @@ class Detached:
             return
         generation = state["generation"]
         name = _gate_name(self.sid, generation)
+        self._check_gate(state)
         with safe.directory(self.folder) as parent:
             fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         with os.fdopen(fd, "rb+") as gate:
 
             def verify() -> None:
-                info = safe.file_info(self.folder, name)
-                if (
-                    _inode(info) != state.get("job_gate")
-                    or _inode(os.fstat(fd)) != state.get("job_gate")
-                    or info.st_size
-                ):
-                    raise Denied("작업 접수 잠금이 바뀌었거나 닫혀 있습니다.")
+                self._check_gate(state)
+                if _inode(os.fstat(fd)) != state.get("job_gate"):
+                    raise Denied("작업 접수 잠금이 교체됐습니다.")
 
             verify()
             try:
@@ -430,10 +458,22 @@ class Detached:
                     or (owner.pid, owner.created) != (state["pid"], state["started"])
                 ):
                     raise Denied("작업 서비스의 포트 소유권을 확인할 수 없습니다.")
+
+                # A well-formed challenge alone cannot repair a broken normal
+                # health endpoint. Do not reuse a UI sample or open an app here.
+                async def confirm_idle() -> None:
+                    health = {**self.service, "capabilities": ["health", "jobs"]}
+                    async with asyncio.timeout(deadline - time.monotonic()):
+                        if not _idle(await monitor._health(health, owner)):
+                            raise Denied("작업 상태가 불완전하거나 진행 중입니다.")
+
+                asyncio.run(confirm_idle())
+                monitor._confirm_owner(self.service, owner)
                 monitor.confirm_drain(self.service, generation, deadline)
                 monitor._confirm_owner(self.service, owner)
             except (
                 monitor._Unverified,
+                TimeoutError,
                 httpx.HTTPError,
                 ValueError,
                 OverflowError,
@@ -479,6 +519,8 @@ class Detached:
                     or (expires is not None and time.monotonic() >= expires)
                 ):
                     raise Denied("종료 직전 승인 또는 실행 상태가 변경됐습니다.")
+                if expires is not None:
+                    self._check_gate(state, b"closed")
                 proc.terminate()
             except (Denied, OSError, ValueError, management.Disabled, psutil.Error):
                 if self._state() == state:

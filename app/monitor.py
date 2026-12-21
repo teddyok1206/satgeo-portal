@@ -436,6 +436,33 @@ class Monitor:
         fresh.describe = self.describe
         return await fresh.recheck(service_id)
 
+    async def cached(self) -> dict[str, Record]:
+        """Revoke stale controls on cached responses without probing any service."""
+        originals = self._states.copy()
+        states = deepcopy(originals)
+        for sid, sample in states.items():
+            actions = sample.get("management", {})
+            if not self.describe or not actions.get("actions"):
+                continue
+            observation = {k: v for k, v in sample.items() if k != "management"}
+            try:
+                current = (await asyncio.to_thread(self.describe, sid, observation)).get(
+                    "management", {}
+                )
+            except Exception as exc:
+                logging.warning("event=management_unavailable reason=%s", type(exc).__name__)
+                current = {}
+            if (
+                self._states.get(sid) is not originals[sid]
+                or current != actions
+                or time.monotonic() >= self._expires.get(sid, 0)
+            ):
+                # A cached sample may lose actions. Only a fresh probe can add them.
+                actions["actions"] = []
+                actions["reason"] = current.get("reason", "제어 상태를 다시 확인하세요.")
+                originals[sid]["management"] = deepcopy(actions)
+        return states
+
     async def snapshot(self, refresh: bool = False) -> dict[str, Record]:
         """Return observations, sharing in-flight work across concurrent callers.
 
@@ -446,4 +473,4 @@ class Monitor:
             A detached mapping of service IDs to sanitized observations.
         """
         await asyncio.gather(*(self._refresh(sid, refresh) for sid in self._services))
-        return deepcopy(self._states)
+        return await self.cached()
