@@ -1,0 +1,721 @@
+import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {createRoot} from 'react-dom/client';
+import {
+  Router,
+  Waypoints,
+  Activity,
+  Settings2,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  Clock3,
+  Database,
+  Folder,
+  FolderOpen,
+  FlaskConical,
+  GitCompareArrows,
+  HardDrive,
+  LayoutDashboard,
+  Network,
+  PanelLeft,
+  PanelRight,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  bytes,
+  date,
+  display,
+  fileLink,
+  files,
+  includesAll,
+  kinds,
+  link,
+  neighbors,
+  result,
+  route,
+  selectRun,
+  target,
+  type Catalog,
+  type Choice,
+  type Experiment,
+  type Project,
+  type Route,
+} from './model.ts';
+import {
+  Context,
+  DeviceList,
+  Empty,
+  Facts,
+  Glyph,
+  GraphLink,
+  Modal,
+  Relations,
+  Section,
+  Status,
+  usePortal,
+} from './ui.tsx';
+import {Detail, Experiments, Outputs, Overview, ProjectPage} from './research.tsx';
+import {Compare} from './compare.tsx';
+import {Graph} from './graph.tsx';
+import {StoragePage} from './storage.tsx';
+import {MonitorProvider, useMonitor} from './monitor.tsx';
+import {applicationPath} from './services.ts';
+import {Applications, Services, Settings, StatusLinks} from './applications.tsx';
+import './styles.css';
+
+const pages: [string, string, LucideIcon][] = [
+  ['overview', '연구 개요', LayoutDashboard],
+  ['experiments', '실험', FlaskConical],
+  ['systems', '시스템', Router],
+  ['simulations', '시뮬레이션', Waypoints],
+  ['projects', '프로젝트', Folder],
+  ['compare', '실험 비교', GitCompareArrows],
+  ['graph', '연구 그래프', Network],
+  ['storage', '저장공간', HardDrive],
+  ['outputs', '연구 성과', BookOpen],
+  ['services', '서비스', Activity],
+  ['settings', '설정', Settings2],
+];
+const label = (id: string) =>
+  id === 'publications'
+    ? '연구 성과'
+    : pages.find(([page]) => id === page)?.[1] || '연구 개요';
+const overview = {page: 'overview', id: '', query: new URLSearchParams()};
+interface Active {
+  exp?: Experiment;
+  project?: Project;
+}
+function current(view: Route, catalog: Catalog): Active {
+  const exp =
+    view.page === 'experiments'
+      ? catalog.experiments.find((e) => e.key === view.id)
+      : undefined;
+  const id = exp?.project_id || (view.page === 'projects' ? view.id : undefined);
+  return {exp, project: catalog.projects.find((p) => p.id === id)};
+}
+function Explorer({
+  project,
+  exp,
+  openSearch,
+  recent,
+}: {openSearch: () => void; recent: string[]} & Active) {
+  const {catalog, route: view, checked} = usePortal();
+  const [expanded, setExpanded] = useState('');
+  return (
+    <>
+      <a className="brand row" href="#/overview">
+        <img src="/assets/mark.svg" alt="" />
+        <span>
+          SATGEO<small>Research Portal</small>
+        </span>
+      </a>
+      <button className="find" onClick={openSearch}>
+        <Search />
+        통합 검색<kbd>⌘ K</kbd>
+      </button>
+      <nav className="nav" aria-label="주 메뉴">
+        {pages.map(([id, name, Icon]) => (
+          <a href={link(id)} key={id} aria-current={view.page === id ? 'page' : undefined}>
+            <Icon />
+            {name}
+            {id === 'compare' && checked.length > 0 && <small>{checked.length}</small>}
+          </a>
+        ))}
+      </nav>
+      <h3 className="eyebrow">Explorer</h3>
+      <nav aria-label="연구 탐색기" className="explorer">
+        {catalog.projects.map((p) => {
+          const open = expanded === p.id;
+          const experiments = catalog.experiments.filter((e) => e.project_id === p.id);
+          return (
+            <div key={p.id}>
+              <div className={'row ' + (p === project ? 'selected' : '')}>
+                <button
+                  className="quiet"
+                  disabled={!experiments.length}
+                  aria-expanded={open}
+                  aria-label={p.id + ' 실험 펼치기'}
+                  onClick={() => setExpanded(open ? '' : p.id)}
+                >
+                  {open ? <ChevronDown /> : <ChevronRight />}
+                </button>
+                <a href={link('projects', p.id)} title={p.title}>
+                  {open ? <FolderOpen /> : <Folder />}
+                  <span className="clip">{p.id}</span>
+                </a>
+              </div>
+              {open && (
+                <div className="children">
+                  {experiments.map((e) => (
+                    <a
+                      aria-current={exp === e ? 'page' : undefined}
+                      key={e.key}
+                      href={link('experiments', e.key)}
+                      title={e.title}
+                    >
+                      <FlaskConical />
+                      <code>{e.experiment_id}</code>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+      {recent.length > 0 && (
+        <>
+          <h3 className="eyebrow">최근 열람</h3>
+          <nav aria-label="최근 열람" className="recent">
+            {recent.map((hash) => {
+              const v = route(hash);
+              const {exp, project} = current(v, catalog);
+              return (
+                <a className="row" key={hash} href={hash}>
+                  <Clock3 />
+                  <span className="clip">
+                    {exp?.experiment_id || project?.id || label(v.page)} {v.query.get('run')}
+                  </span>
+                </a>
+              );
+            })}
+          </nav>
+        </>
+      )}
+    </>
+  );
+}
+function Details({project, exp}: {project?: Project; exp?: Experiment}) {
+  const {catalog, route: view} = usePortal();
+  const node = catalog.graph.nodes.find((n) => n.id === view.query.get('node'));
+  const id = exp ? 'experiment:' + exp.key : project ? 'project:' + project.id : node?.id;
+  const run = exp && selectRun(exp, view.query.get('run'));
+  const data = exp && result(exp, run);
+  const selected = data?.artifacts.find((a) => a.id === view.query.get('artifact'));
+  return (
+    <>
+      <h2 className="inspector-title">속성</h2>
+      {exp && data ? (
+        <>
+          <Facts
+            rows={[
+              ['프로젝트', <a href={link('projects', exp.project_id)}>{exp.project_id}</a>],
+              ['시리즈', exp.series_id],
+              ['실험 ID', <code>{exp.experiment_id}</code>],
+              ['상태', <Status value={exp.status} />],
+              ['실행 ID', run?.run_id || '미기록'],
+              ['실행 상태', run && <Status value={run.status} />],
+              ['코드 버전', data.code_version],
+              ['커밋', data.git_commit],
+              ['환경', data.environment],
+              ['데이터', exp.datasets.join(', ')],
+              ['생성', data.created_at && date(data.created_at, true)],
+              ['수정', data.updated_at && date(data.updated_at, true)],
+            ]}
+          />
+          {selected && (
+            <>
+              <Section>결과물</Section>
+              <Facts
+                rows={[
+                  ['이름', selected.title],
+                  ['유형', display(kinds, selected.kind)],
+                  ['크기', bytes(selected.size)],
+                  ['수정', date(selected.modified, true)],
+                ]}
+              />
+            </>
+          )}
+          <Section>위치</Section>
+          <code className="filepath">{selected?.path || exp.path}</code>
+        </>
+      ) : project ? (
+        <>
+          <Facts
+            rows={[
+              ['ID', project.id],
+              ['이름', project.title],
+              ['경로', <code>{project.path}</code>],
+            ]}
+          />
+        </>
+      ) : node ? (
+        <Facts
+          rows={[
+            ['유형', display(kinds, node.kind)],
+            ['이름', node.label],
+            ['위치', node.path],
+            ['연결', neighbors(node.id, catalog).length],
+          ]}
+        />
+      ) : (
+        <Facts
+          rows={[
+            ['색인 시각', date(catalog.indexed_at, true)],
+            ['자료', '로컬 원장'],
+            ['접근', '읽기 전용'],
+          ]}
+        />
+      )}
+      {id && (
+        <>
+          <div className="row wrap prop-actions">
+            <GraphLink id={id} />
+            <a
+              className="button"
+              href={link('storage', '', {project: project?.id || node?.project_id})}
+            >
+              <HardDrive />
+              저장 위치
+            </a>
+          </div>
+          <Section>연결과 백링크</Section>
+          <Relations id={id} />
+        </>
+      )}
+      {!id && view.page !== 'storage' && (
+        <>
+          <Section href="#/storage" label="열기">
+            저장공간
+          </Section>
+          <DeviceList />
+        </>
+      )}
+      {view.page === 'storage' && (
+        <>
+          <Section>저장장치</Section>
+          <DeviceList all />
+        </>
+      )}
+      {!id && view.page !== 'storage' && (
+        <>
+          <Section href="#/graph" label="열기">
+            연구 그래프
+          </Section>
+          <div className="quick-links">
+            {catalog.projects.slice(0, 5).map((p) => (
+              <a
+                className="row"
+                key={p.id}
+                href={link('graph', '', {node: 'project:' + p.id, local: '1'})}
+              >
+                <Network />
+                <span className="clip">{p.title}</span>
+                <ChevronRight />
+              </a>
+            ))}
+          </div>
+        </>
+      )}
+      <Section>색인 상태</Section>
+      {catalog.issues.length ? (
+        <details className="issues">
+          <summary>확인할 항목 {catalog.issues.length}건</summary>
+          {catalog.issues.map((issue, i) => (
+            <p key={i}>{issue}</p>
+          ))}
+        </details>
+      ) : (
+        <div className="row subtle">
+          <ShieldCheck />
+          기록된 오류 없음
+        </div>
+      )}
+    </>
+  );
+}
+
+interface Hit {
+  title: string;
+  info: string;
+  kind: string;
+  url: string;
+}
+function SearchBox({close}: {close: () => void}) {
+  const {catalog} = usePortal();
+  const {data} = useMonitor();
+  const [text, setText] = useState('');
+  const [index, setIndex] = useState(0);
+  const all = useMemo<Hit[]>(
+    () => [
+      ...catalog.experiments.map((e) => ({
+        title: e.title,
+        info: e.project_id + ' / ' + e.experiment_id,
+        kind: 'experiment',
+        url: link('experiments', e.key),
+      })),
+      ...catalog.projects.map((p) => ({
+        title: p.title,
+        info: p.id,
+        kind: 'project',
+        url: link('projects', p.id),
+      })),
+      ...data.applications.map((app) => ({
+        title: app.title,
+        info: app.id,
+        kind: app.kind,
+        url: applicationPath(app),
+      })),
+      ...data.services.map((service) => ({
+        title: service.title,
+        info: service.id,
+        kind: 'service',
+        url: link('services', service.id),
+      })),
+      ...pages.map(([page, title]) => ({title, info: page, kind: 'page', url: link(page)})),
+      ...catalog.experiments.flatMap((e) =>
+        e.runs.map((run) => ({
+          title: e.experiment_id + ' · ' + run.run_id,
+          info: e.project_id + ' / ' + e.title,
+          kind: 'run',
+          url: link('experiments', e.key, {run: run.run_id}),
+        })),
+      ),
+      ...catalog.experiments.flatMap(files).map((r) => ({
+        title: r.file.title,
+        info: r.exp.experiment_id + ' / ' + r.file.path,
+        kind: r.file.kind,
+        url: fileLink(r),
+      })),
+      ...catalog.graph.nodes
+        .filter((n) => !['project', 'experiment', 'run'].includes(n.kind) && !n.artifact_id)
+        .map((n) => ({
+          title: n.label,
+          info: display(kinds, n.kind),
+          kind: n.kind,
+          url: target(n, catalog),
+        })),
+    ],
+    [catalog, data],
+  );
+  const q = text.trim().toLowerCase();
+  const hits = all.filter((h) => includesAll(q, h.title, h.info, h.kind));
+  const score = (hit: Hit) =>
+    !q
+      ? 0
+      : hit.info.toLowerCase().split(' / ').includes(q) || hit.title.toLowerCase() === q
+        ? 2
+        : hit.title.toLowerCase().startsWith(q)
+          ? 1
+          : 0;
+  hits.sort((a, b) => score(b) - score(a));
+  const visible = hits.slice(0, 60);
+  useEffect(() => {
+    document.getElementById('result-' + index)?.scrollIntoView({block: 'nearest'});
+  }, [index]);
+  return (
+    <Modal title="통합 검색" close={close} cls="search-box">
+      <div className="row">
+        <Search />
+        <input
+          type="search"
+          aria-label="통합 검색"
+          autoFocus
+          placeholder="프로젝트, 실험 ID, 결과물 검색"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Enter' && visible[index]) {
+              e.preventDefault();
+              location.hash = visible[index].url;
+              close();
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setIndex(
+                Math.max(
+                  0,
+                  Math.min(visible.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1)),
+                ),
+              );
+            }
+          }}
+        />
+        <button className="quiet" aria-label="검색 닫기" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="hits">
+        {visible.length ? (
+          visible.map((h, i) => (
+            <a
+              className="row"
+              key={i}
+              id={'result-' + i}
+              href={h.url}
+              onClick={close}
+              aria-current={index === i ? 'true' : undefined}
+            >
+              <Glyph kind={h.kind} />
+              <span className="clip">
+                {h.title}
+                <small className="clip">{h.info}</small>
+              </span>
+            </a>
+          ))
+        ) : (
+          <Empty>일치하는 항목이 없습니다.</Empty>
+        )}
+      </div>
+      <footer className="row">
+        <span>↑ ↓ 이동　↵ 열기　esc 닫기</span>
+        {hits.length > visible.length && <span>상위 {visible.length}건 표시</span>}
+      </footer>
+    </Modal>
+  );
+}
+function Workspace({project, exp}: Active) {
+  const {route: view} = usePortal();
+  switch (view.page) {
+    case 'overview':
+      return <Overview />;
+    case 'projects':
+      return <ProjectPage project={project} />;
+    case 'experiments':
+      return view.id ? <Detail experiment={exp} /> : <Experiments />;
+    case 'compare':
+      return <Compare />;
+    case 'graph':
+      return <Graph />;
+    case 'storage':
+      return <StoragePage />;
+    case 'systems':
+    case 'simulations':
+      return <Applications />;
+    case 'services':
+      return <Services />;
+    case 'settings':
+      return <Settings />;
+    case 'publications':
+    case 'outputs':
+      return <Outputs />;
+    default:
+      return (
+        <Empty>
+          알 수 없는 경로입니다. <a href="#/overview">연구 개요 열기</a>
+        </Empty>
+      );
+  }
+}
+function Resize({side, set}: {side: string; set: (x: number) => void}) {
+  const left = side === 'left';
+  return (
+    <div
+      className={'resize ' + side}
+      role="separator"
+      aria-orientation="vertical"
+      title="드래그하여 너비 조절"
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId))
+          set(Math.min(470, Math.max(200, left ? e.clientX : innerWidth - e.clientX)));
+      }}
+    />
+  );
+}
+function Tool({
+  title,
+  action,
+  icon: Icon,
+}: {
+  title: string;
+  action: () => void;
+  icon: LucideIcon;
+}) {
+  return (
+    <button title={title} className="quiet" aria-label={title} onClick={action}>
+      <Icon />
+    </button>
+  );
+}
+function Shell({catalog}: {catalog: Catalog}) {
+  const [hash, setHash] = useState(location.hash);
+  const [search, setSearch] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [checked, setChecked] = useState<Choice[]>([]);
+  const [left, setLeft] = useState(innerWidth > 800);
+  const [right, setRight] = useState(innerWidth > 1130);
+  const [leftSize, setLeftSize] = useState(226);
+  const [rightSize, setRightSize] = useState(278);
+  const ref = useRef<HTMLElement>(null);
+  const view = hash ? route(hash) : overview;
+  const {exp, project} = current(view, catalog);
+  const heading = exp?.experiment_id || project?.title || label(view.page);
+  useEffect(() => {
+    function resize() {
+      if (innerWidth <= 1130) setRight(false);
+      if (innerWidth <= 800) setLeft(false);
+    }
+    function key(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearch(true);
+      }
+      if (e.key === 'Escape' && !document.querySelector('dialog:modal')) resize();
+    }
+    function move() {
+      setHash(location.hash);
+      setSearch(false);
+      resize();
+    }
+    window.addEventListener('keydown', key);
+    window.addEventListener('hashchange', move);
+    window.addEventListener('resize', resize);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('hashchange', move);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+  useEffect(() => {
+    document.title = heading + ' · SATGEO Research Portal';
+    if (exp || project)
+      setRecent((old) => {
+        const item = route(hash);
+        const others = old.filter((h) => {
+          const prior = route(h);
+          return (
+            prior.id !== item.id ||
+            prior.page !== item.page ||
+            prior.query.get('run') !== item.query.get('run')
+          );
+        });
+        return [hash, ...others].slice(0, 6);
+      });
+  }, [hash, exp, project, heading]);
+  useEffect(() => {
+    ref.current?.scrollTo({top: 0});
+  }, [
+    view.page,
+    view.id,
+    view.query.get('tab'),
+    view.query.get('device'),
+    view.query.get('artifact'),
+  ]);
+  function toggleLeft() {
+    if (innerWidth <= 800) setRight(false);
+    setLeft(!left);
+  }
+  function toggleRight() {
+    if (innerWidth <= 800) setLeft(false);
+    setRight(!right);
+  }
+  return (
+    <Context.Provider value={{catalog, route: view, checked, setChecked}}>
+      <div className="shell">
+        <div className="body">
+          {left && (
+            <>
+              <div className="shade nav-shade" onClick={toggleLeft} />
+              <aside
+                className="left-pane"
+                style={{width: leftSize}}
+                onClick={(e) => {
+                  if (innerWidth <= 800 && (e.target as Element).closest('a')) setLeft(false);
+                }}
+              >
+                <Explorer
+                  project={project}
+                  exp={exp}
+                  openSearch={() => setSearch(true)}
+                  recent={recent}
+                />
+                <Resize side="left" set={setLeftSize} />
+              </aside>
+            </>
+          )}
+          <div className="center">
+            <header className="toolbar">
+              <Tool icon={PanelLeft} title="탐색기 열기/닫기" action={toggleLeft} />
+              <Tool icon={ArrowLeft} title="이전 페이지" action={() => history.back()} />
+              <Tool icon={ArrowRight} title="다음 페이지" action={() => history.forward()} />
+              <nav className="crumbs row" aria-label="현재 위치">
+                <a href={link(view.page)}>{label(view.page)}</a>
+                {project && (
+                  <>
+                    <ChevronRight />
+                    <a href={link('projects', project.id)}>{project.id}</a>
+                  </>
+                )}
+                {exp && (
+                  <>
+                    <ChevronRight />
+                    <code>{exp.experiment_id}</code>
+                  </>
+                )}
+              </nav>
+              <Tool icon={Search} title="통합 검색 열기" action={() => setSearch(true)} />
+              <Tool
+                icon={RefreshCw}
+                title="색인 다시 읽기"
+                action={() => location.reload()}
+              />
+              <Tool icon={PanelRight} title="속성 열기/닫기" action={toggleRight} />
+            </header>
+            <main ref={ref}>
+              <div className="workspace" key={view.page + '/' + view.id}>
+                <Workspace exp={exp} project={project} />
+              </div>
+            </main>
+          </div>
+          {right && (
+            <>
+              <div className="shade props-shade" onClick={toggleRight} />
+              <aside className="right-pane" style={{width: rightSize}}>
+                <Resize side="right" set={setRightSize} />
+                <Details exp={exp} project={project} />
+              </aside>
+            </>
+          )}
+        </div>
+        <footer className="statusbar row">
+          <ShieldCheck />
+          읽기 전용
+          <span className="clip">{exp?.path || project?.path || 'SATGEO / ' + heading}</span>
+          <StatusLinks storage={catalog.storage} />
+          <Database />
+          색인 {date(catalog.indexed_at, true)}
+          <small>v0.1</small>
+        </footer>
+        {search && <SearchBox close={() => setSearch(false)} />}
+      </div>
+    </Context.Provider>
+  );
+}
+function App() {
+  const [content, setContent] = useState<ReactNode>(<Empty>연구 색인을 여는 중…</Empty>);
+  useEffect(() => {
+    fetch('/api/catalog', {cache: 'no-store'})
+      .then((response) => {
+        if (!response.ok) throw Error();
+        return response.json();
+      })
+      .then((catalog: Catalog) =>
+        setContent(
+          <MonitorProvider>
+            <Shell catalog={catalog} />
+          </MonitorProvider>,
+        ),
+      )
+      .catch(() =>
+        setContent(
+          <div className="empty">
+            색인을 열지 못했습니다. 포털 실행 상태를 확인하세요.{' '}
+            <button onClick={() => location.reload()}>다시 시도</button>
+          </div>,
+        ),
+      );
+  }, []);
+  return content;
+}
+createRoot(document.getElementById('root')!).render(<App />);

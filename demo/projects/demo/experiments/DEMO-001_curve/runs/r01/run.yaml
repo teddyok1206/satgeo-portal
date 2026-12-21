@@ -1,0 +1,28 @@
+schema_version: '1.0'
+experiment_id: DEMO-001
+run_id: r01
+status: completed
+parameters:
+  noise: 0.35
+configuration:
+  samples: 101
+  amplitude: 0.35
+metrics:
+  mae:
+    value: 0.2212
+    unit: a.u.
+    direction: min
+    condition: synthetic-curve-v1 / n=101
+  max_error:
+    value: 0.35
+    unit: a.u.
+    direction: min
+    condition: synthetic-curve-v1 / n=101
+artifacts:
+- artifact_id: curve
+  path: curve.svg
+  kind: figure
+  title: 합성 파형
+- path: values.csv
+  kind: table
+  title: 표본 비교

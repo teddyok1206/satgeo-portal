@@ -1,0 +1,6 @@
+schema_version: "1.0"
+project_id: demo
+series_id: DEMO
+experiment_id: DEMO-001
+title: 작은 표본으로 집계 방식을 비교한다
+status: planned

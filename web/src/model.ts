@@ -1,0 +1,384 @@
+export type Project = {
+  id: string;
+  title: string;
+  path: string;
+  description: string;
+  viewer?: string;
+};
+export type Metric = {
+  value: number;
+  unit?: string;
+  condition?: string;
+  direction?: 'min' | 'max';
+};
+export type Artifact = {
+  id: string;
+  title: string;
+  path: string;
+  kind: string;
+  size: number;
+  preview: 'image' | 'csv' | 'text' | 'metadata';
+  modified: string;
+};
+export type Result = {
+  view?: import('./module-api.ts').ResolvedView;
+  status: string;
+  parameters: Record<string, unknown>;
+  configuration: Record<string, unknown>;
+  metrics: Record<string, Metric>;
+  artifacts: Artifact[];
+  interpretation?: string;
+  updated_at?: string;
+  created_at?: string;
+  code_version?: string;
+  git_commit?: string;
+  environment?: string;
+};
+export type Run = Result & {run_id: string};
+export type Experiment = Result & {
+  key: string;
+  project_id: string;
+  series_id: string;
+  experiment_id: string;
+  title: string;
+  path: string;
+  objective?: string;
+  hypothesis?: string;
+  method?: string;
+  limitations?: string;
+  next_steps?: string;
+  status_note?: string;
+  viewer?: string;
+  runs: Run[];
+  datasets: string[];
+  parent_experiments: string[];
+};
+export type GraphNode = {
+  viewer?: string;
+  id: string;
+  label: string;
+  kind: string;
+  project_id?: string;
+  experiment_key?: string;
+  artifact_id?: string;
+  path?: string;
+};
+export type Edge = {source: string; target: string; type: string};
+export type Storage = {
+  external?: boolean;
+  id: string;
+  title: string;
+  status: string;
+  source: string;
+  indexed_at?: string;
+  total?: number;
+  available?: number;
+  entries: {path: string; size?: number; project_id?: string}[];
+  missing: string[];
+};
+export type Catalog = {
+  indexed_at: string;
+  projects: Project[];
+  experiments: Experiment[];
+  issues: string[];
+  graph: {nodes: GraphNode[]; edges: Edge[]};
+  storage: Storage[];
+};
+
+/** Hash routes survive refresh without exposing a filesystem path to the HTTP server. */
+export function route(hash: string) {
+  const [raw, query] = hash.replace(/^#\/?/, '').split('?');
+  const [page = 'overview', ...ids] = raw
+    .split('/')
+    .filter(Boolean)
+    .map((x) => {
+      try {
+        return decodeURIComponent(x);
+      } catch {
+        return '';
+      }
+    });
+  return {page, id: ids.join('/'), query: new URLSearchParams(query)};
+}
+type Params = Record<string, string | undefined>;
+export function link(page: string, id = '', params: Params = {}) {
+  const entries = new URLSearchParams();
+  for (const [name, v] of Object.entries(params)) if (v) entries.set(name, v);
+  return (
+    '#/' +
+    page +
+    (id ? '/' + id.split('/').map(encodeURIComponent).join('/') : '') +
+    (entries.size ? '?' + entries : '')
+  );
+}
+export type Route = ReturnType<typeof route>;
+export function change(current: Route, changes: Params) {
+  return link(current.page, current.id, {...Object.fromEntries(current.query), ...changes});
+}
+
+export const statuses: Record<string, string> = {
+  planned: '계획',
+  running: '실행 중',
+  partial: '부분 완료',
+  completed: '완료',
+  failed: '실패',
+  interrupted: '중단',
+  unknown: '미확인',
+  connected: '연결됨',
+  disconnected: '연결 안 됨',
+  future: '예정',
+};
+export const kinds: Record<string, string> = {
+  project: '프로젝트',
+  series: '시리즈',
+  experiment: '실험',
+  run: '실행',
+  dataset: '데이터셋',
+  code: '코드',
+  figure: '그림',
+  table: '표',
+  report: '보고서',
+  output: '출력',
+  manuscript: '논문',
+  presentation: '발표',
+  submission: '제출본',
+  poster: '포스터',
+  funded_project: '연구과제',
+  system: '시스템',
+  publication: '출판물',
+  configuration: '설정',
+  artifact: '산출물',
+  metric: '지표',
+};
+export function display(map: Record<string, string>, id: string) {
+  return Object.hasOwn(map, id.toLowerCase()) ? map[id.toLowerCase()] : id;
+}
+export function bytes(n?: number) {
+  if (n === undefined || n == null || !Number.isFinite(n)) return '미확인';
+  const power = Math.min(5, Math.max(0, Math.floor(Math.log10(Math.max(1, n)) / 3)));
+  return (
+    (n / 1000 ** power).toLocaleString('en', {maximumFractionDigits: power === 0 ? 0 : 1}) +
+    ' ' +
+    ['B', 'KB', 'MB', 'GB', 'TB', 'PB'][power]
+  );
+}
+export function date(iso?: string, time = false) {
+  if (!iso) return '—';
+  if (!iso.includes('T') || Number.isNaN(Date.parse(iso))) return iso;
+  const stamp = new Date(iso);
+  return (
+    stamp.toLocaleDateString('sv-SE') +
+    (time ? ' ' + stamp.toLocaleTimeString('sv-SE').slice(0, 5) : '')
+  );
+}
+export function includesAll(q: string, ...parts: (string | undefined)[]) {
+  const value = parts.join(' ').normalize('NFC').toLowerCase();
+  return q
+    .normalize('NFC')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => value.includes(word));
+}
+export function title(e: Experiment) {
+  return e.title.startsWith(e.experiment_id)
+    ? e.title.slice(e.experiment_id.length).replace(/^\s*[·:–-]?\s*/, '') || e.title
+    : e.title;
+}
+export function files(e: Experiment) {
+  return [e, ...e.runs].flatMap((result) =>
+    result.artifacts.map((file) => ({
+      file,
+      exp: e,
+      run: 'run_id' in result ? result.run_id : undefined,
+    })),
+  );
+}
+export type FileRef = ReturnType<typeof files>[number];
+export function fileLink(ref: FileRef) {
+  return link('experiments', ref.exp.key, {
+    tab: 'results',
+    run: ref.run,
+    artifact: ref.file.id,
+  });
+}
+const runOrder = new Intl.Collator('en', {numeric: true});
+function runTime(run: Run) {
+  for (const value of [run.updated_at, run.created_at]) {
+    if (!value) continue;
+    const time = Date.parse(value);
+    if (Number.isFinite(time)) return time;
+  }
+  return -Infinity;
+}
+/** Prefer known timestamps. Break ties using numeric runs without modifying stored IDs. */
+export function newestFirst(a: Run, b: Run) {
+  return runTime(b) - runTime(a) || runOrder.compare(b.run_id, a.run_id);
+}
+export function selectRun(e: Experiment, id?: string | null) {
+  if (id) return e.runs.find((run) => run.run_id === id);
+  return e.runs.reduce<Run | undefined>(
+    (best, current) => (!best || newestFirst(current, best) < 0 ? current : best),
+    undefined,
+  );
+}
+/** A publication or grant can have multiple owners. Follow direct evidence only. */
+export function projectNodes(graph: Catalog['graph'], project: string) {
+  if (!project) return graph.nodes;
+  const owners = new Set(['project:' + project]);
+  for (const node of graph.nodes) {
+    if (
+      (node.kind === 'experiment' || node.kind === 'run') &&
+      (node.project_id === project || node.experiment_key?.startsWith(project + '/'))
+    )
+      owners.add(node.id);
+  }
+  const related = new Set<string>();
+  for (const edge of graph.edges) {
+    if (owners.has(edge.source)) related.add(edge.target);
+    if (owners.has(edge.target)) related.add(edge.source);
+  }
+  return graph.nodes.filter((n) => n.project_id === project || related.has(n.id));
+}
+export function result(e: Experiment, run?: Run): Result {
+  return run
+    ? {
+        ...e,
+        ...run,
+        // A run never inherits experiment-wide observations.
+        interpretation: run.interpretation,
+        metrics: run.metrics,
+        parameters: {...e.parameters, ...run.parameters},
+        configuration: {...e.configuration, ...run.configuration},
+        artifacts: [...run.artifacts, ...e.artifacts],
+      }
+    : e;
+}
+export function neighbors(node: string, catalog: Catalog) {
+  return catalog.graph.edges.filter((e) => e.target === node || e.source === node);
+}
+export function target(node: GraphNode, catalog: Catalog) {
+  if (node.experiment_key) {
+    const exp = catalog.experiments.find((e) => e.key === node.experiment_key);
+    if (exp) {
+      const ref = files(exp).find((r) => r.file.id === node.artifact_id);
+      if (ref) return fileLink(ref);
+      return link('experiments', exp.key, {
+        run:
+          node.kind === 'run'
+            ? exp.runs.find(
+                (r) =>
+                  node.id.endsWith(':' + r.run_id) ||
+                  node.id.endsWith('/' + r.run_id) ||
+                  node.label === r.run_id,
+              )?.run_id
+            : undefined,
+      });
+    }
+  }
+  return node.project_id
+    ? link('projects', node.project_id)
+    : link('graph', '', {node: node.id, local: '1'});
+}
+export function viewerUrl(url?: string) {
+  if (!url) return;
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol === 'http:' &&
+      ['127.0.0.1', 'localhost'].includes(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    )
+      return parsed.href;
+  } catch {
+    return;
+  }
+}
+export function sharedKeys(...records: Record<string, unknown>[]) {
+  return Array.from(new Set(records.flatMap((record) => Object.keys(record))));
+}
+/** Preserve type and sort nested keys before comparing configuration fragments. */
+export function canonical(value: unknown): string {
+  if (value === undefined) return '—';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(', ') + ']';
+  return (
+    '{' +
+    Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => JSON.stringify(k) + ': ' + canonical(v))
+      .join(', ') +
+    '}'
+  );
+}
+/** Only compare metrics with an explicit, matching evaluation contract. */
+export function verdict(a?: Metric, b?: Metric) {
+  if (!a || !b) return '누락';
+  if (
+    !a.unit?.trim() ||
+    a.unit.includes('[비공개]') ||
+    a.unit !== b.unit ||
+    !a.condition?.trim() ||
+    a.condition.includes('[비공개]') ||
+    a.condition !== b.condition ||
+    !a.direction ||
+    a.direction !== b.direction ||
+    !['min', 'max'].includes(a.direction) ||
+    !Number.isFinite(a.value) ||
+    !Number.isFinite(b.value)
+  )
+    return '판정 보류';
+  if (a.value === b.value) return '동일';
+  return a.value > b.value === (a.direction === 'min') ? '개선' : '악화';
+}
+export type Choice = {key: string; run?: string};
+export function comparison(a?: Choice, b?: Choice) {
+  return link('compare', '', {a: a?.key, b: b?.key, ra: a?.run, rb: b?.run});
+}
+export const same = (a: Choice, b: Choice) => a.key === b.key && a.run === b.run;
+export function choose(list: Choice[], next: Choice) {
+  return list.some((x) => same(x, next))
+    ? list.filter((x) => !same(x, next))
+    : [...list.slice(-1), next];
+}
+export type Tree = {
+  name: string;
+  path: string;
+  children: Map<string, Tree>;
+  entry?: Storage['entries'][number];
+};
+export function tree(entries: Storage['entries']) {
+  const root: Tree = {name: '', path: '', children: new Map()};
+  for (const entry of entries) {
+    let parent = root;
+    for (const name of entry.path.split('/').filter(Boolean)) {
+      if (!parent.children.has(name))
+        parent.children.set(name, {
+          name,
+          path: parent.path ? parent.path + '/' + name : name,
+          children: new Map(),
+        });
+      parent = parent.children.get(name)!;
+    }
+    parent.entry = entry;
+  }
+  return [...root.children.values()];
+}
+
+/** Prefer two comparable records without embedding a particular research identifier. */
+export function defaultPair(experiments: Experiment[]) {
+  const matches = new Map<string, string>();
+  for (const exp of experiments) {
+    const run = selectRun(exp);
+    const record = result(exp, run);
+    if (!record.artifacts.some((file) => file.preview === 'image')) continue;
+    for (const metric of Object.keys(record.metrics)) {
+      const key = JSON.stringify([exp.project_id, exp.series_id, metric]);
+      const first = matches.get(key);
+      if (first && first !== exp.key) return [first, exp.key];
+      matches.set(key, exp.key);
+    }
+  }
+  return experiments.slice(0, 2).map((exp) => exp.key);
+}

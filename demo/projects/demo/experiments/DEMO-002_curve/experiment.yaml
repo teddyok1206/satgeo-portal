@@ -1,0 +1,21 @@
+schema_version: '1.0'
+project_id: demo
+series_id: DEMO
+experiment_id: DEMO-002
+title: 합성 곡선 · 오차 감소
+status: completed
+objective: 합성 파형에서 잡음의 크기에 따른 추정 오차를 확인한다.
+method: 일정 간격의 지점에서 사인 곡선에 결정론적 작은 변동을 더했다.
+datasets:
+- synthetic-curve-v1
+code_version: example-1
+artifacts:
+- path: notes.md
+  kind: report
+  title: 모의 자료 설명
+- artifact_id: curve
+  kind: figure
+  path: reference.svg
+  title: 합성 기준 파형
+parent_experiments:
+- DEMO-001

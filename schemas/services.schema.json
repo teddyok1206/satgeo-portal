@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "services"
+      ]
+    },
+    {
+      "required": [
+        "applications"
+      ]
+    }
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "applications": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/app"
+      }
+    },
+    "services": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/service"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "description",
+        "path",
+        "documentation",
+        "service_id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "system",
+            "simulation"
+          ]
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "description": {
+          "$ref": "#/$defs/label"
+        },
+        "path": {
+          "$ref": "#/$defs/label"
+        },
+        "documentation": {
+          "$ref": "#/$defs/label"
+        },
+        "service_id": {
+          "$ref": "#/$defs/id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "experiment_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+/[A-Za-z0-9_-]+$"
+          }
+        },
+        "signals": {
+          "type": "object",
+          "required": [
+            "collector",
+            "api"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "collector": {
+              "$ref": "#/$defs/id"
+            },
+            "api": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "description",
+        "type",
+        "cwd",
+        "environment",
+        "identity",
+        "dependencies",
+        "capabilities",
+        "permissions",
+        "interval",
+        "timeout",
+        "documentation"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "enum": [
+            "web",
+            "api",
+            "collector",
+            "engine",
+            "job"
+          ]
+        },
+        "title": {
+          "$ref": "#/$defs/label"
+        },
+        "description": {
+          "$ref": "#/$defs/label"
+        },
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "application_id": {
+          "$ref": "#/$defs/id"
+        },
+        "cwd": {
+          "$ref": "#/$defs/label"
+        },
+        "environment": {
+          "$ref": "#/$defs/label"
+        },
+        "host": {
+          "enum": [
+            "127.0.0.1",
+            "localhost"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^http://(127[.]0[.]0[.]1|localhost):[0-9]+/$"
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "enum": [
+                "/",
+                "/api/health",
+                "/health",
+                "/healthz",
+                "/status"
+              ]
+            },
+            "expected_status": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executable",
+            "argument"
+          ],
+          "properties": {
+            "executable": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]+$"
+            },
+            "argument": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "pid_file": {
+              "$ref": "#/$defs/label"
+            },
+            "entry_type": {
+              "enum": [
+                "module",
+                "script"
+              ]
+            }
+          }
+        },
+        "permissions": {
+          "const": [
+            "observe"
+          ]
+        },
+        "dependencies": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "health",
+              "resources",
+              "open",
+              "embed",
+              "jobs",
+              "logs"
+            ]
+          }
+        },
+        "interval": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 600
+        },
+        "timeout": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 5
+        },
+        "documentation": {
+          "$ref": "#/$defs/label"
+        },
+        "log": {
+          "$ref": "#/$defs/label"
+        },
+        "warning": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    }
+  }
+}

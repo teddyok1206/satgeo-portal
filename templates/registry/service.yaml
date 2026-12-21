@@ -1,0 +1,19 @@
+# 웹 화면이 없는 독립 프로세스 예시
+schema_version: 1
+services:
+  - id: example-worker
+    type: job
+    title: Example Worker
+    description: 로컬 프로세스 식별 예제
+    cwd: projects/example-simulation
+    environment: Python
+    identity:
+      executable: python
+      argument: worker.py
+      pid_file: projects/example-simulation/worker.pid
+    dependencies: []
+    capabilities: [resources]
+    permissions: [observe]
+    interval: 60
+    timeout: 2
+    documentation: projects/example-simulation/README.md

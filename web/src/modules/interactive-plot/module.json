@@ -1,0 +1,41 @@
+{
+  "id": "interactive-plot",
+  "version": "1.0.0",
+  "name": "Interactive Plot",
+  "description": "정량 지표의 값과 조건을 포인터와 키보드로 탐색",
+  "inputs": {
+    "metrics": ["metrics"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "keys": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 160,
+        "maximum": 1200
+      }
+    },
+    "additionalProperties": false
+  },
+  "defaults": {
+    "keys": [],
+    "height": 280
+  },
+  "entry": "index.tsx",
+  "interactions": ["hover", "selection"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

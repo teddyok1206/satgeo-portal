@@ -1,0 +1,5 @@
+/node_modules/
+/dist/
+/src/registry.generated.ts
+/src/.registered/
+/.test-registration-*/

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SATGEO View layer v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "anyOf": [
+    {"required": ["tabs"]},
+    {"required": ["reset"], "properties": {"reset": {"const": true}}}
+  ],
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "reset": {"type": "boolean"},
+    "tabs": {"type": "array", "items": {"$ref": "#/$defs/tab"}, "maxItems": 32}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
+    "position": {"type": "integer", "minimum": 0, "maximum": 31},
+    "action": {
+      "type": "object", "required": ["id"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "remove": {"const": true},
+        "replace": {"const": true},
+        "position": {"$ref": "#/$defs/position"}
+      },
+      "if": {"required": ["remove"]},
+      "then": {"maxProperties": 2}
+    },
+    "tab": {
+      "allOf": [{"$ref": "#/$defs/action"}],
+      "unevaluatedProperties": false,
+      "properties": {
+        "title": {"type": "string", "pattern": "\\S", "maxLength": 100},
+        "layout": {"enum": ["vertical", "two-column"], "default": "vertical"},
+        "panels": {"type": "array", "items": {"$ref": "#/$defs/panel"}, "maxItems": 32}
+      }
+    },
+    "panel": {
+      "allOf": [{"$ref": "#/$defs/action"}],
+      "unevaluatedProperties": false,
+      "properties": {
+        "module": {"$ref": "#/$defs/id"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "maxLength": 32},
+        "sync_group": {"$ref": "#/$defs/id"},
+        "inputs": {
+          "type": "object", "propertyNames": {"$ref": "#/$defs/id"}, "maxProperties": 32,
+          "additionalProperties": {"type": "string", "maxLength": 530, "pattern": "^(metrics|image:[0-9]{1,6}|artifact://.+)$"}
+        },
+        "config": {"type": "object", "maxProperties": 64}
+      }
+    }
+  }
+}

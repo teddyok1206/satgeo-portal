@@ -1,0 +1,35 @@
+{
+  "id": "metrics-table",
+  "version": "1.0.0",
+  "name": "Metrics Table",
+  "description": "현재 결과의 지표, 단위, 평가 조건을 탐색",
+  "inputs": {
+    "metrics": ["metrics"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "keys": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uniqueItems": true
+      }
+    },
+    "additionalProperties": false
+  },
+  "defaults": {
+    "keys": []
+  },
+  "entry": "index.tsx",
+  "interactions": ["hover", "selection"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

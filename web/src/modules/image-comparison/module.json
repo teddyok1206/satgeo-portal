@@ -1,0 +1,33 @@
+{
+  "id": "image-comparison",
+  "version": "1.0.0",
+  "name": "Image Comparison",
+  "description": "두 그림에서 같은 영역을 확대하고 이동",
+  "inputs": {
+    "left": ["image"],
+    "right": ["image"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 140,
+        "maximum": 1200
+      }
+    },
+    "additionalProperties": false
+  },
+  "defaults": {
+    "height": 340
+  },
+  "entry": "index.tsx",
+  "interactions": ["viewport"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

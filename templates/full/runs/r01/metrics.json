@@ -1,0 +1,9 @@
+{
+  "mae": {
+    "value": 1.5,
+    "unit": "m",
+    "condition": "synthetic-points-v1 / both samples / no missing values",
+    "direction": "min"
+  },
+  "samples": {"value": 2, "unit": "count"}
+}

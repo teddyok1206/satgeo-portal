@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+base="$(cd "$(dirname "$0")" && pwd -P)"
+if [[ "${1:-}" == export-environment ]]; then exec "$base/scripts/environment.sh" export; fi
+if command -v conda >/dev/null 2>&1; then
+  prefix="$(conda info --base)/envs/PORTAL"
+else
+  prefix="$HOME/miniforge3/envs/PORTAL"
+fi
+if [[ ! -x "$prefix/bin/python" || ! -f "$prefix/conda-meta/history" ]]; then
+  echo "PORTAL 환경에 Python이 없습니다. ./scripts/environment.sh update" >&2
+  exit 1
+fi
+unset PYTHONPATH PYTHONHOME
+export PATH="$prefix/bin:$PATH" CONDA_PREFIX="$prefix" CONDA_DEFAULT_ENV=PORTAL PYTHONNOUSERSITE=1
+exec "$prefix/bin/python" -I "$base/main.py" "$@"

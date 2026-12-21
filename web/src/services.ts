@@ -1,0 +1,283 @@
+import {link, viewerUrl} from './model.ts';
+
+export type Application = {
+  id: string;
+  kind: 'system' | 'simulation';
+  title: string;
+  description: string;
+  path: string;
+  service_id: string;
+  project_id?: string;
+  documentation: string;
+  experiment_keys?: string[];
+  signals?: {collector: string; api: string};
+};
+export type Service = {
+  id: string;
+  title: string;
+  description: string;
+  type: 'web' | 'api' | 'collector' | 'engine' | 'job';
+  application_id?: string;
+  project_id?: string;
+  cwd: string;
+  environment: string;
+  host?: '127.0.0.1' | 'localhost';
+  port?: number;
+  url?: string;
+  health?: {path: string; expected_status?: string};
+  identity: {executable: string; argument: string; pid_file?: string};
+  dependencies: string[];
+  capabilities: string[];
+  permissions: ['observe'];
+  interval: number;
+  timeout: number;
+  documentation: string;
+  log?: string;
+  warning?: string;
+};
+export type State = {
+  status: 'running' | 'stopped' | 'starting' | 'degraded' | 'unreachable' | 'unknown';
+  checked_at: string;
+  verified: boolean;
+  pid?: number;
+  started_at?: number;
+  port?: number;
+  cpu_percent?: number;
+  memory_bytes?: number;
+  uptime_seconds?: number;
+  responding?: boolean;
+  latency_ms?: number;
+  error?: string;
+  embed?: 'allowed' | 'blocked' | 'unknown';
+  jobs?: number;
+  history: {at: string; cpu_percent?: number; memory_bytes?: number; latency_ms?: number}[];
+  errors: string[];
+  last_message_at?: string;
+  last_analysis_at?: string;
+  database?: string;
+};
+export type ServicesResponse = {
+  error?: string;
+  applications: Application[];
+  services: Service[];
+  states: Record<string, State>;
+};
+
+export const emptyServices: ServicesResponse = {applications: [], services: [], states: {}};
+export const unknown: State = {
+  status: 'unknown',
+  verified: false,
+  checked_at: '',
+  history: [],
+  errors: [],
+};
+export const serviceLabels: Record<State['status'], string> = {
+  running: '정상',
+  stopped: '중지',
+  starting: '시작 중',
+  degraded: '주의',
+  unreachable: '응답 없음',
+  unknown: '미확인',
+};
+export function applicationPath(app: Application) {
+  return link(app.kind === 'system' ? 'systems' : 'simulations', app.id);
+}
+export function stateFor(data: ServicesResponse, id: string): State {
+  return Object.hasOwn(data.states, id) ? data.states[id] : unknown;
+}
+export function status(state: State) {
+  return state.status === 'running' && !state.verified ? 'unknown' : state.status;
+}
+export function matchesFilter(state: State, filter: string) {
+  const value = status(state);
+  if (filter === 'attention') return value === 'degraded' || value === 'unreachable';
+  if (filter === 'jobs') return (state.jobs ?? 0) > 0;
+  return !filter || value === filter;
+}
+export function counts(data: ServicesResponse) {
+  const states = data.services.map((s) => stateFor(data, s.id));
+  const known = states.filter((s) => s.jobs != null);
+  return {
+    running: states.filter((s) => matchesFilter(s, 'running')).length,
+    attention: states.filter((s) => matchesFilter(s, 'attention')).length,
+    unknown: states.filter((s) => matchesFilter(s, 'unknown')).length,
+    jobs: known.length ? known.reduce((sum, s) => sum + s.jobs!, 0) : undefined,
+  };
+}
+/** Stale observations may still be useful for history, never for opening an app. */
+export function expiry(service: Service, state: State) {
+  return Date.parse(state.checked_at) + Math.max(90, service.interval * 2) * 1000;
+}
+export function expireObservations(data: ServicesResponse, now: number) {
+  const states = {...data.states};
+  for (const s of data.services) {
+    const state = stateFor(data, s.id);
+    if (state.status !== 'unknown' && expiry(s, state) <= now)
+      states[s.id] = {
+        ...unknown,
+        checked_at: state.checked_at,
+        history: state.history,
+        errors: state.errors,
+        error: '확인 시간이 지나 상태를 다시 조회해야 합니다.',
+      };
+  }
+  return {...data, states};
+}
+/** An app must refer back to the same registry entry. Never use producer URL strings. */
+export function serviceFor(data: ServicesResponse, app: Application) {
+  return data.services.find(
+    (s) => s.id === app.service_id && s.application_id === app.id && s.type === 'web',
+  );
+}
+export function verifiedUrl(service: Service | undefined, state: State) {
+  if (
+    !service ||
+    service.type !== 'web' ||
+    !service.capabilities.includes('open') ||
+    state.verified !== true ||
+    typeof state.pid !== 'number' ||
+    !Number.isSafeInteger(state.pid) ||
+    state.pid <= 0 ||
+    typeof state.started_at !== 'number' ||
+    !Number.isFinite(state.started_at) ||
+    state.started_at <= 0 ||
+    state.status !== 'running' ||
+    state.responding !== true
+  )
+    return;
+  const time = Date.parse(state.checked_at);
+  if (
+    !Number.isFinite(time) ||
+    time > Date.now() + 5000 ||
+    Date.now() >= expiry(service, state)
+  )
+    return;
+  const href = viewerUrl(service.url);
+  if (!href || !service.host || !service.port) return;
+  const parsed = new URL(href);
+  if (
+    parsed.hostname !== service.host ||
+    Number(parsed.port) !== service.port ||
+    (state.port != null && state.port !== service.port)
+  )
+    return;
+  return parsed.href;
+}
+/** A legacy viewer may add a single, plain experiment identifier to the exact URL. */
+export function navigationUrl(service: Service | undefined, state: State, url?: string) {
+  const requested = viewerUrl(url);
+  const expected = verifiedUrl(service, state);
+  if (!requested || !expected) return;
+  if (requested === expected) return requested;
+  const parsed = new URL(requested);
+  if (/^\?exp=[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(parsed.search)) {
+    parsed.search = '';
+    if (parsed.href === expected) return requested;
+  }
+}
+export function viewerTarget(data: ServicesResponse, url?: string) {
+  if (!url) return;
+  for (const service of data.services) {
+    const href = navigationUrl(service, stateFor(data, service.id), url);
+    if (href) return {href, service};
+  }
+}
+export function duration(seconds?: number) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '미확인';
+  if (seconds < 60) return Math.floor(seconds) + '초';
+  if (seconds < 3600) return Math.floor(seconds / 60) + '분';
+  const days = Math.floor(seconds / 86400);
+  return (
+    (days ? days + '일 ' : '') +
+    (Math.floor(seconds / 3600) % 24) +
+    '시간 ' +
+    (Math.floor(seconds / 60) % 60) +
+    '분'
+  );
+}
+export function validResponse(data: ServicesResponse) {
+  return (
+    data &&
+    Array.isArray(data.services) &&
+    Array.isArray(data.applications) &&
+    !!data.states &&
+    typeof data.states === 'object' &&
+    data.services.every(
+      (s) =>
+        typeof s?.id === 'string' &&
+        typeof s.title === 'string' &&
+        s.identity &&
+        typeof s.identity.executable === 'string' &&
+        Number.isFinite(s.interval) &&
+        Array.isArray(s.capabilities) &&
+        Array.isArray(s.dependencies) &&
+        (s.warning === undefined || typeof s.warning === 'string'),
+    ) &&
+    data.applications.every(
+      (a) =>
+        typeof a?.id === 'string' &&
+        typeof a.title === 'string' &&
+        (!a.signals ||
+          (typeof a.signals.collector === 'string' && typeof a.signals.api === 'string')),
+    ) &&
+    Object.values(data.states).every(
+      (s) =>
+        s &&
+        Object.hasOwn(serviceLabels, s.status) &&
+        typeof s.verified === 'boolean' &&
+        Array.isArray(s.errors) &&
+        Array.isArray(s.history),
+    )
+  );
+}
+
+export function approvedViewer(data: ServicesResponse, url?: string) {
+  return viewerTarget(data, url)?.href;
+}
+/** Authorize just one explicit navigation against the same live process instance. */
+export async function verifyNavigation(
+  service: Service,
+  previous: State,
+  embed: boolean,
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+) {
+  const expected = verifiedUrl(service, previous);
+  if (!expected || signal.aborted) return false;
+  try {
+    const response = await request(
+      '/api/services/' + encodeURIComponent(service.id) + '/verify',
+      {
+        method: 'GET',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6500)]),
+      },
+    );
+    if (!response.ok) return false;
+    const current: State = await response.json();
+    return (
+      !signal.aborted &&
+      current.pid === previous.pid &&
+      current.started_at === previous.started_at &&
+      current.port === previous.port &&
+      verifiedUrl(service, current) === expected &&
+      (!embed ||
+        (service.capabilities.includes('embed') &&
+          previous.embed === 'allowed' &&
+          current.embed === 'allowed'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Manual mode permits the initial registry fetch, then only explicit refreshes. */
+export function shouldPoll(
+  poll: number,
+  initialized: boolean,
+  force: boolean,
+  hidden: boolean,
+) {
+  return !hidden && (force || !initialized || poll > 0);
+}

@@ -1,0 +1,10 @@
+schema_version: 1
+tabs:
+  - id: results-view
+    title: 결과 지표
+    layout: vertical
+    panels:
+      - id: values
+        module: metrics-table
+        version: "1.0.0"
+        inputs: {metrics: metrics}

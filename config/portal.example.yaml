@@ -1,0 +1,4 @@
+schema_version: 1
+mode: demo
+# 일반 연구 루트를 지정하려면 mode를 research로 바꾸고 root를 추가한다.
+# root: ~/research

@@ -1,0 +1,32 @@
+{
+  "id": "image-viewer",
+  "version": "1.0.0",
+  "name": "Image Viewer",
+  "description": "결과 그림 확대, 이동, 동기화",
+  "inputs": {
+    "image": ["image"]
+  },
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 140,
+        "maximum": 1200
+      }
+    },
+    "additionalProperties": false
+  },
+  "defaults": {
+    "height": 340
+  },
+  "entry": "index.tsx",
+  "interactions": ["viewport"],
+  "dependencies": [],
+  "error_handling": "panel"
+}

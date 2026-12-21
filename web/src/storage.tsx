@@ -1,0 +1,141 @@
+import {useState} from 'react';
+import {ArrowUpRight, Folder, Network, Search} from 'lucide-react';
+import {bytes, change, date, includesAll, link, tree, type Tree} from './model.ts';
+import {
+  Capacity,
+  Empty,
+  Facts,
+  GraphLink,
+  Head,
+  Section,
+  Select,
+  Status,
+  usePortal,
+} from './ui.tsx';
+
+function Branch({node, open, root = false}: {node: Tree; open: boolean; root?: boolean}) {
+  const project = node.entry?.project_id;
+  const row = (
+    <span className="row">
+      <Folder />
+      <span>{node.name}</span>
+      {project && (
+        <a href={link('projects', project)}>
+          {project}
+          <ArrowUpRight />
+        </a>
+      )}
+      {node.entry?.size != null && <code>{bytes(node.entry.size)}</code>}
+    </span>
+  );
+  if (!node.children.size) return <div className="leaf">{row}</div>;
+  return (
+    <details open={open || root}>
+      <summary>{row}</summary>
+      <div className="branches">
+        {[...node.children.values()].map((child) => (
+          <Branch key={child.path} node={child} open={open} />
+        ))}
+      </div>
+    </details>
+  );
+}
+export function StoragePage() {
+  const {catalog, route} = usePortal();
+  const [search, setSearch] = useState('');
+  const project = route.query.get('project') || '';
+  const device =
+    catalog.storage.find((d) => d.id === route.query.get('device')) || catalog.storage[0];
+  if (!device) return <Empty>등록된 저장소가 없습니다.</Empty>;
+  const rows = device.entries.filter(
+    (item) =>
+      (!project || item.project_id === project) &&
+      includesAll(search, item.path, item.project_id),
+  );
+  const roots = tree(rows);
+  return (
+    <>
+      <Head
+        actions={
+          project ? (
+            <GraphLink id={'project:' + project} />
+          ) : (
+            <a className="button" href="#/graph">
+              <Network />
+              연구 그래프
+            </a>
+          )
+        }
+      >
+        저장공간
+      </Head>
+      <nav className="tabs" aria-label="저장장치">
+        {catalog.storage.map((d) => (
+          <a
+            href={link('storage', '', {device: d.id})}
+            aria-current={d === device ? 'page' : undefined}
+            key={d.id}
+            onClick={() => setSearch('')}
+          >
+            {d.title}
+          </a>
+        ))}
+      </nav>
+      <div className="row wrap device-head">
+        <h2>{device.title}</h2>
+        <Status value={device.status} />
+      </div>
+      <p className="subtle">{device.source}</p>
+      <Capacity device={device} />
+      <Facts
+        rows={[
+          ['전체 용량', bytes(device.total)],
+          ['여유 공간', bytes(device.available)],
+          ['정보 기준', device.indexed_at ? date(device.indexed_at, true) : '미확인'],
+        ]}
+      />
+      <Section>디렉터리</Section>
+      <div className="filters row wrap">
+        <label className="filter row">
+          <Search />
+          <input
+            type="search"
+            placeholder="등록 경로 검색"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <Select
+          title="저장공간 프로젝트"
+          empty="모든 프로젝트"
+          value={project}
+          options={catalog.projects.map((p) => [p.id, p.title])}
+          select={(project) => (location.hash = change(route, {project}))}
+        />
+      </div>
+      {roots.length ? (
+        <div className="tree" key={device.id + project + search}>
+          {roots.map((node) => (
+            <Branch key={node.path} node={node} open={!!(project || search)} root />
+          ))}
+        </div>
+      ) : (
+        <Empty>
+          {project || search
+            ? '조건에 맞는 등록 경로가 없습니다.'
+            : '등록된 경로가 없습니다.'}
+        </Empty>
+      )}
+      <Section>누락 및 미확인 의존성</Section>
+      {device.missing.length ? (
+        <ul>
+          {device.missing.map((text, i) => (
+            <li key={i}>{text}</li>
+          ))}
+        </ul>
+      ) : (
+        <Empty>기록된 누락 항목이 없습니다.</Empty>
+      )}
+    </>
+  );
+}

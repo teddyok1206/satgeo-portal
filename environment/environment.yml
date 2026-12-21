@@ -1,0 +1,22 @@
+name: PORTAL
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - fastapi
+      - uvicorn
+      - pydantic
+      - PyYAML
+      - jsonschema
+      - psutil
+      - numpy
+      - pillow
+      - markdown-it-py
+      - httpx
+      # Development and verification
+      - pytest
+      - ruff
+      - playwright

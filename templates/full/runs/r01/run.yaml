@@ -1,0 +1,17 @@
+schema_version: "1.0"
+experiment_id: DEMO-002
+run_id: r01
+status: completed
+created_at: "2026-12-01T09:10:00+09:00"
+updated_at: "2026-12-01T09:12:00+09:00"
+code_version: demo-v1
+environment: synthetic-example
+execution_command: "python example.py --config config.yaml"
+parameters:
+  dimension: 1
+config_file: config.yaml
+metrics_file: metrics.json
+artifacts:
+  - path: errors.csv
+    title: 표본별 절대 오차
+    kind: table

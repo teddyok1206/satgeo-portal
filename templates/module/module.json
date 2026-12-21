@@ -1,0 +1,18 @@
+{
+  "id": "metric-count",
+  "name": "Metric Count",
+  "version": "1.0.0",
+  "description": "선택한 기록의 지표 수와 출처를 표시합니다.",
+  "entry": "index.tsx",
+  "inputs": {"metrics": ["metrics"]},
+  "optional_inputs": {},
+  "config_schema": {
+    "type": "object",
+    "properties": {"title": {"type": "string", "maxLength": 120}},
+    "additionalProperties": false
+  },
+  "defaults": {"title": "등록 지표"},
+  "interactions": [],
+  "dependencies": [],
+  "error_handling": "panel"
+}

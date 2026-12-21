@@ -1,0 +1,28 @@
+schema_version: "1.0"
+project_id: demo
+series_id: DEMO
+experiment_id: DEMO-002
+title: 모의 센서 표본에서 절대 오차를 확인한다
+status: completed
+created_at: "2026-12-01T09:00:00+09:00"
+updated_at: "2026-12-01T09:15:00+09:00"
+objective: 예제 표본 두 건에서 평균 절대 오차가 2 m 이하인지 확인한다.
+hypothesis: 두 표본 모두 오차가 2 m 이하일 것이다.
+method: 모의 정답과 예측 위치 사이의 일차원 절대 거리를 평균한다.
+parent_experiments: [DEMO-001]
+datasets: [synthetic-points-v1]
+parameters:
+  tolerance_m: 2
+interpretation: 가설은 두 표본에서 성립했다.
+limitations: 예제용 합성값으로 실제 관측에 일반화할 수 없다.
+next_steps: 독립적인 검증 표본을 추가한다.
+related_publications: [demo-note]
+related_funded_projects: [demo-grant]
+relations:
+  - type: compares_with
+    target_kind: experiment
+    target_id: DEMO-001
+artifacts:
+  - path: report.md
+    kind: report
+    title: 예제 판정 기록

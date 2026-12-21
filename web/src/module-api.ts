@@ -1,0 +1,157 @@
+import type {ComponentType} from 'react';
+import type {Artifact, Experiment, Metric, Run} from './model.ts';
+
+interface Origin {
+  origin?: string;
+  origins?: Record<string, string>;
+}
+export interface Panel extends Origin {
+  id: string;
+  module: string;
+  version?: string;
+  inputs: Record<string, string>;
+  config: Record<string, unknown>;
+  sync_group?: string;
+  error?: string;
+}
+export interface ViewTab extends Origin {
+  id: string;
+  title: string;
+  layout: 'vertical' | 'two-column';
+  panels: Panel[];
+}
+export interface ResolvedView {
+  schema_version: 1;
+  tabs: ViewTab[];
+  sources: {scope: string; path: string; sha256: string}[];
+  issues: string[];
+  versions: Record<string, string>;
+}
+export interface Manifest {
+  id: string;
+  version: string;
+  name: string;
+  description: string;
+  inputs: Record<string, string[]>;
+  optional_inputs: Record<string, string[]>;
+  config_schema: Record<string, unknown>;
+  defaults: Record<string, unknown>;
+  entry: string;
+  interactions: string[];
+  dependencies: string[];
+  error_handling: string;
+}
+export interface Registration {
+  manifest: Manifest;
+  load: () => Promise<{default: ComponentType<ModuleProps>}>;
+}
+export interface Viewport {
+  zoom: number;
+  x: number;
+  y: number;
+}
+export type Interaction =
+  {type: 'viewport'; value: Viewport} | {type: 'hover' | 'selection'; value: string | null};
+export interface InteractionState {
+  viewport: Viewport;
+  hover: string | null;
+  selection: string | null;
+}
+export type ModuleInput =
+  | {type: 'metrics'; metrics: Record<string, Metric>; source: string}
+  | {type: 'artifact'; artifact: Artifact; source: string};
+export interface ModuleProps {
+  inputs: Record<string, ModuleInput>;
+  config: Record<string, unknown>;
+  state: InteractionState;
+  emit: (event: Interaction) => void;
+  expanded: boolean;
+}
+export const initial: InteractionState = {
+  viewport: {zoom: 1, x: 0, y: 0},
+  hover: null,
+  selection: null,
+};
+/** Keep positions in fractions of each fitted image, independent of source resolution. */
+export function clampView(value: Viewport): Viewport {
+  if (![value.zoom, value.x, value.y].every(Number.isFinite)) return initial.viewport;
+  const zoom = Math.max(1, Math.min(16, value.zoom));
+  const limit = (zoom - 1) / 2;
+  const clamp = (d: number) => Math.min(limit, Math.max(-limit, d));
+  return {zoom, x: clamp(value.x), y: clamp(value.y)};
+}
+export function zoomView(view: Viewport, factor: number, x = 0, y = 0) {
+  const zoom = clampView({...view, zoom: view.zoom * factor}).zoom;
+  const ratio = zoom / view.zoom;
+  return clampView({zoom, x: x + (view.x - x) * ratio, y: y + (view.y - y) * ratio});
+}
+export const interactionKey = (panel: Panel) =>
+  panel.sync_group ? 'group:' + panel.sync_group : 'panel:' + panel.id;
+export type Events = Map<string, InteractionState>;
+/** One state per group. Incoming changes never emit another event. */
+export function updateInteraction(
+  groups: Events,
+  {key, event}: {key: string; event: Interaction},
+): Events {
+  const previous = groups.get(key) || initial;
+  const value = event.type === 'viewport' ? clampView(event.value) : event.value;
+  if (previous[event.type] === value) return groups;
+  if (
+    event.type === 'viewport' &&
+    value &&
+    typeof value === 'object' &&
+    previous.viewport.zoom === value.zoom &&
+    previous.viewport.x === value.x &&
+    previous.viewport.y === value.y
+  )
+    return groups;
+  return new Map(groups).set(key, {...previous, [event.type]: value});
+}
+export function resolveInputs(
+  panel: Panel,
+  manifest: Manifest,
+  exp: Experiment,
+  run?: Run,
+): Record<string, ModuleInput> {
+  const inputs: Record<string, ModuleInput> = Object.create(null);
+  const allowed = {...manifest.optional_inputs, ...manifest.inputs};
+  for (const key of Object.keys(manifest.inputs)) {
+    if (!Object.hasOwn(panel.inputs, key)) throw new Error('Missing input');
+  }
+  for (const [key, id] of Object.entries(panel.inputs)) {
+    if (!Object.hasOwn(allowed, key)) throw new Error('Unknown input');
+    if (id === '$metrics') {
+      if (!allowed[key].includes('metrics')) throw new Error('Invalid metric input');
+      const owner = run && Object.keys(run.metrics).length ? run : undefined;
+      inputs[key] = {
+        type: 'metrics',
+        metrics: owner?.metrics || exp.metrics,
+        source: owner
+          ? '실행 ' + owner.run_id
+          : run
+            ? '실험 공통 지표 · 실행 판정 제외'
+            : '실험 공통 지표',
+      };
+    } else {
+      const local = run?.artifacts.find((item) => item.id === id);
+      const artifact = local || exp.artifacts.find((item) => item.id === id);
+      if (!artifact || !allowed[key].includes(artifact.preview))
+        throw new Error('Unsupported or inaccessible artifact');
+      inputs[key] = {
+        type: 'artifact',
+        artifact,
+        source: local && run ? '실행 ' + run.run_id : '실험 공통',
+      };
+    }
+  }
+  return inputs;
+}
+export function measurements({inputs, config}: ModuleProps) {
+  const input = inputs.metrics;
+  if (input.type !== 'metrics') throw new Error('Expected metrics');
+  const keys = Array.isArray(config.keys) ? config.keys : [];
+  const entries = Object.entries(input.metrics).filter(
+    ([key, metric]) => (!keys.length || keys.includes(key)) && Number.isFinite(metric.value),
+  );
+  return {entries, source: input.source};
+}

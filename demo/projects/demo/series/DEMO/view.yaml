@@ -1,0 +1,19 @@
+schema_version: 1
+tabs:
+  - id: curves
+    title: 합성 파형
+    layout: vertical
+    position: 0
+    panels:
+      - id: plot
+        module: image-viewer
+        inputs: {image: "artifact://curve"}
+        sync_group: curve
+      - id: errors
+        module: interactive-plot
+        inputs: {metrics: metrics}
+        sync_group: values
+      - id: values
+        module: metrics-table
+        inputs: {metrics: metrics}
+        sync_group: values

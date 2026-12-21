@@ -1,0 +1,29 @@
+# 격리된 등록 검증 예제. 모든 경로와 포트를 실제 앱에 맞춰 바꾼다.
+schema_version: 1
+applications:
+  - id: example-system
+    kind: system
+    title: Example System
+    description: 독립 로컬 앱
+    path: systems/example-system
+    documentation: systems/example-system/README.md
+    service_id: example-system-web
+services:
+  - id: example-system-web
+    application_id: example-system
+    type: web
+    title: Example System UI
+    description: 테스트 웹 화면
+    cwd: systems/example-system
+    environment: Python
+    host: 127.0.0.1
+    port: 19001
+    url: http://127.0.0.1:19001/
+    health: {path: /api/health, expected_status: ready}
+    identity: {executable: python, argument: server.py}
+    dependencies: []
+    capabilities: [health, resources, open, embed]
+    permissions: [observe]
+    interval: 30
+    timeout: 2
+    documentation: systems/example-system/README.md

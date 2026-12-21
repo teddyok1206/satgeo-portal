@@ -1,0 +1,189 @@
+"""Offline SATGEO producer commands and exclusive directory publication."""
+
+import argparse
+import contextlib
+import ctypes
+import fcntl
+import os
+import re
+import sys
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+
+from app import contract, safe
+
+
+def _rename_exclusive(parent: int, stage: str, target: str) -> None:
+    """Publish a directory atomically, including against non-cooperating writers."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rename, flag = libc.renameatx_np, 0x00000004  # RENAME_EXCL
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rename, flag = libc.renameat2, 1  # RENAME_NOREPLACE
+    else:
+        raise ValueError("배타적 디렉터리 게시를 지원하지 않는 플랫폼입니다.")
+    if rename(parent, os.fsencode(stage), parent, os.fsencode(target), flag):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _publish(parent: int, target: str, name: str, record: contract.Record) -> None:
+    """Stage exactly one fresh file. A failed publish never touches the target."""
+    stage = ".portal-" + uuid.uuid4().hex
+    os.mkdir(stage, mode=0o700, dir_fd=parent)
+    fd = os.open(stage, safe.DIRECTORY, dir_fd=parent)
+    created = False
+    published = False
+    try:
+        file_fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+        created = True
+        with os.fdopen(file_fd, "w", encoding="utf-8") as stream:
+            yaml.safe_dump(record, stream, allow_unicode=True, sort_keys=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _rename_exclusive(parent, stage, target)
+        published = True
+    finally:
+        try:
+            if not published:
+                if created:
+                    os.unlink(name, dir_fd=fd)
+                os.rmdir(stage, dir_fd=parent)
+        finally:
+            os.close(fd)
+
+
+@contextlib.contextmanager
+def _locked_parent(path: Path) -> Iterator[int]:
+    """Serialize ID checks with publication, leaving no lock file in the project."""
+    with safe.directory(path.parent) as root:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(path.name, dir_fd=root)
+        parent = os.open(path.name, safe.DIRECTORY, dir_fd=root)
+        try:
+            fcntl.flock(parent, fcntl.LOCK_EX)
+            yield parent
+        finally:
+            os.close(parent)
+
+
+def _check_id(fd: int, path: Path, identifier: str, *, validating: bool = False) -> None:
+    """Reserve IDs in both declared experiments and legacy ID_slug folders."""
+    key = identifier.casefold()
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                continue
+            if validating and entry.name == path.name:
+                continue
+            other = entry.name.casefold()
+            if other == key or other.startswith(key + "_"):
+                raise ValueError("기존 실험 폴더에서 사용하는 ID입니다.")
+            try:
+                record = contract.read_record(path.parent / entry.name, "experiment.yaml")
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
+                if validating:
+                    continue
+                raise ValueError("다른 선언이 손상되어 ID 예약을 확인할 수 없습니다.") from None
+            if str(record.get("experiment_id", "")).casefold() == key:
+                raise ValueError("프로젝트에서 이미 사용하는 실험 ID입니다.")
+
+
+def _validate(path: Path) -> None:
+    """Check the entire experiment, even if an individual run was requested."""
+    if path.name in {"experiment.yaml", "run.yaml"}:
+        name = path.name
+        path = path.parent
+        if (name == "run.yaml") != (path.parent.name == "runs"):
+            raise ValueError("선언 파일의 위치를 확인하세요.")
+        safe.file_info(path, name)
+    requested = None
+    if path.parent.name == "runs":
+        requested = path.name
+        path = path.parent.parent
+    data = contract.load_experiment(path)
+    if requested and requested not in {run["run_id"] for run in data["runs"]}:
+        raise ValueError("지정한 실행 ID가 없습니다.")
+    if path.parent.name == "experiments":
+        with safe.directory(path.parent) as fd:
+            _check_id(fd, path, data["experiment_id"], validating=True)
+    print(f"OK  {data['project_id']}/{data['experiment_id']}  ·  runs {len(data['runs'])}")
+
+
+def _create(path: Path, args: argparse.Namespace) -> None:
+    """Create only planned manifests in a caller-specified new destination."""
+    run = args.operation == "init-run"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,200}", path.name):
+        raise ValueError("새 폴더명은 영문, 숫자, 하이픈과 밑줄을 사용하세요.")
+    if path.name.casefold() == "volumes":
+        raise ValueError("사용할 수 없는 폴더 이름입니다.")
+    record: contract.Record = {"schema_version": "1.0"}
+    if run:
+        experiment = path.parent.parent
+        if path.parent.name != "runs" or experiment.parent.name != "experiments":
+            raise ValueError("실행 경로는 실험 폴더 아래 runs/<run_id>를 지정하세요.")
+        if args.run_id is not None and args.run_id != path.name:
+            raise ValueError("run_id와 대상 폴더명이 다릅니다.")
+        data = contract.load_experiment(experiment)
+        record.update(experiment_id=data["experiment_id"], run_id=path.name)
+    else:
+        if path.parent.name != "experiments" or path.parent.parent.name != args.project_id:
+            raise ValueError("대상은 <project_id>/experiments/<folder>여야 합니다.")
+        record.update(
+            project_id=args.project_id,
+            series_id=args.series_id,
+            experiment_id=args.experiment_id,
+            title=args.title,
+        )
+    record.update(status="planned", created_at=datetime.now(UTC).isoformat(timespec="seconds"))
+    contract.check_schema(record, run=run)
+    with _locked_parent(path.parent) as fd:
+        if run:
+            if any(name.casefold() == path.name.casefold() for name in os.listdir(fd)):
+                raise ValueError("이미 사용하는 실행 ID입니다.")
+        else:
+            _check_id(fd, path, args.experiment_id)
+        name = "run.yaml" if run else "experiment.yaml"
+        _publish(fd, path.name, name, record)
+    print(f"생성 완료  {path.name}/{name}  ·  planned")
+
+
+def _execute(args: argparse.Namespace) -> int:
+    """Run a producer action without printing file contents on failure."""
+    try:
+        path = args.path.absolute()
+        if args.operation == "validate":
+            _validate(path)
+        else:
+            _create(path, args)
+        return 0
+    except FileExistsError:
+        print("대상 경로가 이미 존재합니다.", file=sys.stderr)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+    except OSError as exc:
+        print(f"경로 또는 접근 권한을 확인하세요. (errno {exc.errno})", file=sys.stderr)
+    return 2
+
+
+def add_commands(subparsers: argparse._SubParsersAction) -> None:
+    """Attach offline commands to the portal's argument parser."""
+    for operation, help_text in (
+        ("init-experiment", "새 실험의 experiment.yaml 생성"),
+        ("init-run", "새 실행의 run.yaml 생성"),
+        ("validate", "실험과 모든 실행 검증"),
+    ):
+        parser = subparsers.add_parser(operation, help=help_text)
+        parser.add_argument("path", type=Path)
+        parser.set_defaults(operation=operation, func=_execute)
+        if operation == "init-experiment":
+            for flag in ("project-id", "series-id", "experiment-id", "title"):
+                parser.add_argument("--" + flag, required=True)
+        if operation == "init-run":
+            parser.add_argument("--run-id", help="폴더명과 일치해야 하는 실행 ID")
