@@ -1,4 +1,13 @@
-import {Component, lazy, Suspense, useReducer, useState, type ReactNode} from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import {Expand, Link2, X} from 'lucide-react';
 import {registry} from './registry.generated.ts';
 import {
@@ -14,6 +23,15 @@ import {
 } from './module-api.ts';
 import {change, type Experiment, type Run} from './model.ts';
 import {useMotion} from './motion/provider.tsx';
+import {recall, remember} from './preferences.ts';
+import {useSave} from './use-save.ts';
+import {
+  linkedTime,
+  panelRevision,
+  restoreGroups,
+  serialise,
+  timeLink,
+} from './science/restore.ts';
 import {Expandable, usePortal} from './ui.tsx';
 
 /** A module is loaded only when a visible and valid panel asks for it. */
@@ -43,6 +61,9 @@ class Boundary extends Component<{children: ReactNode}, {failed: boolean}> {
   }
 }
 interface PanelProps {
+  revision: string;
+  scope: string;
+  synced: string;
   exp: Experiment;
   run?: Run;
   panel: Panel;
@@ -56,6 +77,8 @@ function Body({
   panel,
   view,
   groups,
+  revision,
+  scope,
   dispatch,
   expanded,
 }: PanelProps & {expanded: boolean}) {
@@ -86,6 +109,7 @@ function Body({
   return (
     <Suspense fallback={<p className="empty">패널을 준비하는 중…</p>}>
       <Renderer
+        memory={{scope, revision: JSON.stringify([revision, panel.id])}}
         motion={{level, spatial, visible, duration, distance, feedback}}
         inputs={inputs}
         config={{...manifest.defaults, ...panel.config}}
@@ -115,9 +139,9 @@ function ViewPanel(props: PanelProps) {
       <header className="row">
         <h3>{title}</h3>
         {panel.sync_group && (
-          <small title="동기화 그룹" className="row">
+          <small title={'동기화 그룹 · ' + panel.sync_group} className="row">
             <Link2 />
-            {panel.sync_group}
+            {props.synced || panel.sync_group}
           </small>
         )}
         <button
@@ -145,23 +169,79 @@ function ViewPanel(props: PanelProps) {
     </Expandable>
   );
 }
-export function VisualTab({
-  exp,
-  run,
-  view,
-  tab,
-}: {
-  exp: Experiment;
-  run?: Run;
-  view: ResolvedView;
-  tab: ViewTab;
-}) {
-  const [groups, dispatch] = useReducer(updateInteraction, new Map());
+type VisualProps = {exp: Experiment; run?: Run; view: ResolvedView; tab: ViewTab};
+
+function syncLabel(tab: ViewTab, panel: Panel) {
+  const events = registry.get(panel.module)?.manifest.interactions ?? [];
+  const peers = tab.panels.filter(
+    (p) => p.id !== panel.id && !p.error && p.sync_group === panel.sync_group,
+  );
+  const labels: Record<string, string> = {
+    time: '시각',
+    viewport: '상대 배율·이동',
+    selection: '선택',
+    hover: '포인터',
+  };
+  return events
+    .filter((t) =>
+      peers.some((p) => registry.get(p.module)?.manifest.interactions.includes(t)),
+    )
+    .map((k) => labels[k])
+    .filter(Boolean)
+    .join(' / ');
+}
+
+export function VisualTab(props: VisualProps) {
+  const revision = panelRevision(props.exp, props.run, props.tab);
+  return <Scene key={revision} revision={revision} {...props} />;
+}
+
+function Scene({exp, run, view, tab, revision}: VisualProps & {revision: string}) {
+  const {catalog, route, updateQuery} = usePortal();
+  const scope = catalog.workspace || 'session';
+  const link = route.query.get('moment');
+  const pending = useRef<string | undefined>(undefined);
+  const [groups, send] = useReducer(updateInteraction, revision, () => {
+    const states = restoreGroups(tab, recall(scope, 'scenes', revision));
+    const initialTime = link && linkedTime(tab, run, link);
+    return initialTime ? updateInteraction(states, initialTime) : states;
+  });
+  const dispatch: PanelProps['dispatch'] = (action) => {
+    if (action.event.type === 'time')
+      pending.current = timeLink(tab, action.key, run, action.event.value);
+    send(action);
+  };
+  useSave(revision, groups, () => remember(scope, 'scenes', revision, serialise(groups)));
+  useEffect(() => {
+    if (!pending.current) return;
+    const hash = location.hash;
+    const timer = setTimeout(() => {
+      if (!pending.current || location.hash !== hash) return;
+      const wanted = pending.current;
+      pending.current = undefined;
+      if (link !== wanted) updateQuery?.(change(route, {moment: wanted}));
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [groups, link, route, updateQuery]);
+  useEffect(() => {
+    const target = link && linkedTime(tab, run, link);
+    if (target && !pending.current) send(target);
+  }, [link, tab, run]);
   return (
     <div className="view-panels" data-layout={tab.layout} data-view={tab.id}>
+      {link && !linkedTime(tab, run, link) && (
+        <p className="hint" role="alert">
+          시각 링크의 실행 또는 입력이 변경되어 적용할 수 없습니다. 현재 자료의 시각을 다시
+          선택하세요.
+        </p>
+      )}
       {tab.panels.length ? (
         tab.panels.map((panel) => (
-          <ViewPanel key={panel.id} {...{exp, run, panel, view, groups, dispatch}} />
+          <ViewPanel
+            key={panel.id}
+            synced={panel.sync_group ? syncLabel(tab, panel) : ''}
+            {...{exp, run, panel, view, groups, dispatch, revision, scope}}
+          />
         ))
       ) : (
         <Failure message="현재 탭에 표시할 패널이 없습니다." />

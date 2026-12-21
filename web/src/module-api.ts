@@ -71,6 +71,8 @@ export type ModuleInput =
   | {type: 'metrics'; metrics: Record<string, Metric>; source: string}
   | {type: 'artifact'; artifact: Artifact; source: string};
 export interface ModuleProps {
+  /** A storage namespace tied to input revisions, never a filesystem path. */
+  memory?: {scope: string; revision: string};
   /** Read-only UI policy. Never interpolate observed values or incoming pixels. */
   motion?: Readonly<Motion>;
   inputs: Record<string, ModuleInput>;

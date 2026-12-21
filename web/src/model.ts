@@ -135,7 +135,10 @@ export function link(page: string, id = '', params: Params = {}) {
 }
 export type Route = ReturnType<typeof route>;
 export function change(current: Route, changes: Params) {
-  return link(current.page, current.id, {...Object.fromEntries(current.query), ...changes});
+  const existing = Object.fromEntries(current.query);
+  if (['tab', 'run'].some((k) => Object.hasOwn(changes, k) && changes[k] !== existing[k]))
+    delete existing.moment;
+  return link(current.page, current.id, {...existing, ...changes});
 }
 
 export const statuses: Record<string, string> = {

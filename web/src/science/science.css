@@ -46,7 +46,34 @@
 }
 .science-time {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  font-size: var(--label-size);
+  color: var(--soft);
+}
+.science-time label,
+.science-time span {
+  white-space: nowrap;
+}
+.science-time label {
+  flex: 1;
+}
+.science-time select {
+  font: var(--label-size) var(--mono);
+  flex: 1;
+  max-width: 31ch;
+}
+.science-time .time-alert {
+  color: var(--caution);
+}
+.science-layer i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: 2px;
+}
+.science input[type='range'] {
+  min-height: 24px;
 }
 .science .science-layer {
   padding: var(--space-1) 0;

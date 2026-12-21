@@ -1,4 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
+import {observation} from '../../science/clock.ts';
+import {useInstrument} from '../../readout.tsx';
 import type {ModuleProps} from '../../module-api.ts';
 import {source} from '../../science/shared.tsx';
 
@@ -15,6 +17,21 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
   const time = state.time;
   const position = time === undefined ? 0 : (time - start) / 1000;
   const outside = !!duration && (position < 0 || position > duration);
+  const stamp = start !== 0 ? observation(time ?? start) : undefined;
+  const offset = position.toFixed(3) + ' s';
+  const point = useInstrument(
+    failed
+      ? undefined
+      : {
+          title: typeof config.title === 'string' ? config.title : '영상',
+          status: outside ? ['영상 범위 밖'] : [offset, ...(stamp ? [stamp] : [])],
+          values: [
+            ['공유 위치', offset],
+            ['길이', duration ? duration.toFixed(3) + ' s' : '—'],
+            ['시각 기준', start === 0 ? '상대 시간' : observation(start)],
+          ],
+        },
+  );
   useEffect(() => {
     const el = ref.current;
     if (!el || !duration || time === undefined || last.current === time) return;
@@ -67,6 +84,8 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
         ref={ref}
         aria-label="실험 영상"
         controls
+        onFocus={() => point()}
+        onPointerEnter={() => point()}
         muted
         playsInline
         preload="metadata"
@@ -108,7 +127,10 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
       ) : outside ? (
         <p role="status">공유 시각이 영상 범위 밖입니다. 마지막 프레임을 유지합니다.</p>
       ) : (
-        <output>공유 위치 {position.toFixed(3)} s</output>
+        <output>
+          공유 위치 {offset}
+          {stamp && ' · ' + stamp + ' UTC'}
+        </output>
       )}
       <small>{inputs.file.source}</small>
     </div>

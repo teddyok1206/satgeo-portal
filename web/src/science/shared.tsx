@@ -147,6 +147,12 @@ export function useCamera(view: Viewport, emit: ModuleProps['emit']) {
       });
     },
     onKeyDown: (e: React.KeyboardEvent<SVGSVGElement>) => {
+      if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '0') {
+        e.preventDefault();
+        emit({type: 'viewport', value: {zoom: 1, x: 0, y: 0}, fit: true});
+        return;
+      }
       const x = Number(e.key === 'ArrowLeft') - Number(e.key === 'ArrowRight');
       const y = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
       if (!x && !y) return;

@@ -1,5 +1,10 @@
 import {ArrowDown, ArrowUp, ChevronLeft, ChevronRight} from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useInstrument} from '../../readout.tsx';
+import {recall, record, remember} from '../../preferences.ts';
+import {useSave} from '../../use-save.ts';
+import {observation, trail} from '../../science/clock.ts';
+import {loadLayers, saveLayers} from '../../science/layers.ts';
+import {useMemo, useRef, useState} from 'react';
 import {ZoomControls} from '../../image-viewport.tsx';
 import {clampView, initial, type ModuleProps} from '../../module-api.ts';
 import {readMap, unproject} from '../../science/data.ts';
@@ -7,8 +12,6 @@ import {Details, Document, source, transform, useCamera} from '../../science/sha
 
 type Scene = ReturnType<typeof readMap>;
 type Feature = Scene['layers'][number]['features'][number];
-const utc = (ms: number) =>
-  Math.abs(ms) <= 8640000000000000 ? new Date(ms).toISOString() : '시각 범위 초과';
 
 function Shape({
   feature: f,
@@ -69,25 +72,53 @@ function Shape({
 function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
   const {config, state, emit, inputs} = props;
   const {width, height, bbox, layers, times} = scene;
-  const [stack, setStack] = useState(() => [
-    ...['raster', 'overlay']
-      .filter((k) => inputs[k])
-      .map((key) => ({
-        label: inputs[key].type === 'artifact' ? inputs[key].artifact.title : key,
-        opacity: key === 'raster' ? 100 : Number(config.overlayOpacity),
-        href: source(inputs[key], 'png'),
-        features: [] as Feature[],
-        color: '',
-      })),
-    ...layers.map((layer) => ({...layer, opacity: 100, href: ''})),
-  ]);
+  const {scope = '', revision = ''} = props.memory ?? {};
+  const [saved] = useState(() => {
+    const s = recall(scope, 'layers', revision);
+    return record(s) ? s : {};
+  });
+  const [stack, setStack] = useState(() =>
+    loadLayers(
+      [
+        ...['raster', 'overlay']
+          .filter((k) => inputs[k])
+          .map((key) => ({
+            key: 'image:' + key,
+            label: inputs[key].type === 'artifact' ? inputs[key].artifact.title : key,
+            opacity: key === 'raster' ? 100 : Number(config.overlayOpacity),
+            href: source(inputs[key], 'png'),
+            features: [] as Feature[],
+            color: '',
+          })),
+        ...layers.map((layer) => ({
+          ...layer,
+          key: 'vector:' + layer.id,
+          opacity: 100,
+          href: '',
+        })),
+      ],
+      saved.stack,
+    ),
+  );
   const cursor = useRef<HTMLOutputElement>(null);
   const hint = '경도, 위도 · ' + width + ' × ' + height;
   const [errors, setErrors] = useState<string[]>([]);
-  const [startIndex, setStart] = useState(0);
-  const start = times[startIndex];
+  const [startIndex, setStart] = useState(() =>
+    typeof saved.start === 'number' ? Math.max(0, times.indexOf(saved.start)) : 0,
+  );
   const time = state.time ?? times[Number(config.at)] ?? times[times.length - 1];
-  const current = times.indexOf(time);
+  const {start, previous, next, exact, slider} = trail(times, startIndex, time);
+  const options = useMemo(
+    () =>
+      times.map((t, i) => (
+        <option key={t} value={i} disabled={t > time}>
+          {observation(t)}
+        </option>
+      )),
+    [times, time],
+  );
+  const layerState = useMemo(() => ({stack: saveLayers(stack), start}), [stack, start]);
+  useSave(revision, layerState, () => remember(scope, 'layers', revision, layerState));
   const selected = layers.flatMap((l) => l.features).find((f) => f.id === state.selection);
   const position =
     selected?.type === 'Point'
@@ -105,6 +136,27 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
         })
       : state.viewport;
   const camera = useCamera(view, emit);
+  const point = useInstrument({
+    title: typeof config.title === 'string' ? config.title : '경위도 지도',
+    status: [
+      ...(times.length ? [observation(time)] : []),
+      'EPSG:4326',
+      Math.round(view.zoom * 100) + '%',
+    ],
+    values: [
+      ['좌표계', 'EPSG:4326 · 경도, 위도'],
+      ['영상 격자', width + ' × ' + height + ' px'],
+      ['표시 방식', '픽셀 격자 · 최근접 확대'],
+      ...(times.length
+        ? ([
+            ['항적 시작 · UTC', observation(start)],
+            [exact < 0 ? '공유 시각 · UTC' : '현재 관측 · UTC', observation(time)],
+            ['한국 시각 · KST', observation(time, 'KST')],
+          ] as [string, string][])
+        : []),
+      ...stack.map((layer) => [layer.label, layer.opacity + '%'] as [string, string]),
+    ],
+  });
   if (config.at !== undefined && !Number.isFinite(times[Number(config.at)]))
     return <p data-panel-error="">초기 관측 번호가 자료 범위를 벗어났습니다.</p>;
   const choose = (id: string) =>
@@ -117,8 +169,6 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
     next.splice(i + delta, 0, ...next.splice(i, 1));
     setStack(next);
   }
-  const previous = times.reduce((index, t, i) => (t < time && t >= start ? i : index), -1);
-  const next = times.findIndex((t) => t > time && t >= start);
   return (
     <>
       <div className="row wrap module-controls">
@@ -143,17 +193,17 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
       {times.length > 0 && (
         <div className="science-time">
           <div className="row wrap">
-            <select
-              aria-label="항적 시작 시각"
-              value={startIndex}
-              onChange={(e) => setStart(+e.target.value)}
-            >
-              {times.map((t, i) => (
-                <option key={t} value={i} disabled={t > time}>
-                  {utc(t)}
-                </option>
-              ))}
-            </select>
+            <label className="row">
+              항적 시작
+              <select
+                title={'이 지도의 항적 표시 시작점 · ' + observation(start, 'KST') + ' KST'}
+                aria-label="항적 시작 시각"
+                value={startIndex}
+                onChange={(e) => setStart(+e.target.value)}
+              >
+                {options}
+              </select>
+            </label>
             <button
               aria-label="이전 관측"
               disabled={previous < 0}
@@ -165,16 +215,27 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
               <ChevronRight />
             </button>
           </div>
-          <output data-time={time}>
-            {utc(time)}
-            {(current < 0 || time < start) && ' · 해당 시각 표본 없음'}
-          </output>
+          <div className="row wrap">
+            <span>{exact < 0 ? '공유 시각' : '현재 관측'}</span>
+            <output title={observation(time, 'KST') + ' KST'} data-time={time}>
+              {observation(time)}
+            </output>
+            <small>UTC</small>
+            {exact < 0 && (
+              <span className="time-alert" role="status">
+                {time < start ? '항적 시작 전' : '해당 시각 표본 없음'}
+              </span>
+            )}
+          </div>
           <input
             type="range"
             aria-label="관측 시각"
             min={startIndex}
             max={times.length - 1}
-            value={current >= 0 ? current : Math.max(previous, startIndex)}
+            aria-valuetext={
+              exact < 0 ? '표본 없음 · ' + observation(time) : observation(time)
+            }
+            value={slider}
             onChange={(e) => seek(+e.target.value)}
           />
         </div>
@@ -191,27 +252,31 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
           const x = ((e.clientX - b.left) / b.width - 0.5 - view.x) / view.zoom + 0.5;
           const y = ((e.clientY - b.top) / b.height - 0.5 - view.y) / view.zoom + 0.5;
           const [lon, lat] = unproject(bbox, [x, y]);
-          if (cursor.current)
-            cursor.current.textContent =
-              x >= 0 && x < 1 && y >= 0 && y < 1
-                ? lon.toFixed(6) +
-                  '°, ' +
-                  lat.toFixed(6) +
-                  '° · 픽셀 [' +
-                  Math.floor(x * width) +
-                  ', ' +
-                  Math.floor(y * height) +
-                  ']'
-                : hint;
+          const label =
+            x >= 0 && x < 1 && y >= 0 && y < 1
+              ? lon.toFixed(6) +
+                '°, ' +
+                lat.toFixed(6) +
+                '° · 픽셀 [' +
+                Math.floor(x * width) +
+                ', ' +
+                Math.floor(y * height) +
+                ']'
+              : hint;
+          if (cursor.current) cursor.current.textContent = label;
+          point(label === hint ? undefined : label);
         }}
+        onFocus={() => point()}
+        onPointerEnter={() => point()}
         onPointerLeave={() => {
+          point();
           if (cursor.current) cursor.current.textContent = hint;
         }}
       >
         <g transform={transform(view, width, height)}>
           {stack.map((layer) => (
             <g
-              key={layer.href || layer.features[0].id}
+              key={layer.key}
               opacity={layer.opacity / 100}
               color={layer.color || undefined}
               pointerEvents={layer.opacity ? 'auto' : 'none'}
@@ -281,8 +346,11 @@ function MapPanel({scene, props}: {scene: Scene; props: ModuleProps}) {
       <details open={Boolean(config.legend)}>
         <summary>레이어 · 마지막 행이 맨 앞</summary>
         {stack.map((l, i) => (
-          <div className="row science-layer" key={l.href || l.features[0].id}>
-            <span style={{color: l.color || undefined}}>{l.label}</span>
+          <div className="row science-layer" key={l.key}>
+            <span>
+              {l.color && <i aria-hidden="true" style={{backgroundColor: l.color}} />}
+              {l.label}
+            </span>
             <input
               type="range"
               min={0}
