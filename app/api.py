@@ -17,7 +17,17 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
-from app import artifacts, browse, index, observation, operations, registry, safe
+from app import (
+    artifacts,
+    browse,
+    index,
+    observation,
+    operations,
+    registry,
+    safe,
+    science,
+    supplement,
+)
 from app.monitor import Monitor
 
 HOST = "127.0.0.1"
@@ -35,15 +45,49 @@ class Catalog:
         self.version: tuple[int, int] | None = None
         self.lock = threading.Lock()
         self.items: dict[str, Any] = {}
+        self.bound: dict[str, tuple[Path, dict[str, Any]]] = {}
+        self.incoming: dict[str, Any] = {}
         self.frozen = False
         self.require_cache = False
         self.raw = b""
         self.data: dict[str, Any] = {}
         self.summary = b""
+        self.baseline: dict[str, Any] | None = None
+        self.extra: Catalog | None = None
+
+    def attach(self, collections: dict[str, science.Collection], extra: "Catalog | None") -> None:
+        """Add presentation declarations without changing the pinned index."""
+        self.baseline = dict(self.data, collections=[c.navigation() for c in collections.values()])
+        for c in collections.values():
+            self.bound.update(c.connect(self.baseline))
+        for exp in self.baseline["experiments"]:
+            self.items.update({a["id"]: a for a in exp["artifacts"] if a["id"] in self.bound})
+        self.extra = extra
+        self._combine(self.baseline)
+
+    def _combine(self, data: dict[str, Any]) -> None:
+        self.data = data
+        self.raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+        self.summary = (
+            browse.compact(data)
+            if len(self.raw) > browse.SUMMARY_LIMIT or len(data["experiments"]) > 500
+            else self.raw
+        )
 
     def refresh(self) -> None:
         """Use one opened revision for both cache identity and the decoded snapshot."""
         if self.frozen:
+            if self.extra and self.baseline is not None:
+                with self.lock:
+                    try:
+                        self.extra.refresh()
+                    except (OSError, ValueError, KeyError):
+                        return
+                    if self.extra.version != self.version:
+                        merged = supplement.merge(self.baseline, self.extra.data)
+                        self.incoming = self.extra.items if "snapshot_at" in merged else {}
+                        self._combine(merged)
+                        self.version = self.extra.version
             return
         with self.lock:
             for attempt in range(2):
@@ -136,19 +180,27 @@ def create_app(
         catalog.items = {k: v for k, v in catalog.items.items() if v["preview"] != "metadata"}
     watcher = None if readonly else discovery.Watcher(root, catalog.cache)
 
+    if readonly and deployment.get("incoming") == "incoming":
+        # Never point discovery at the frozen study root or its deployment files.
+        folder = root / "incoming"
+        with safe.directory(folder):
+            pass
+        catalog.extra = Catalog(folder, index.cache_path(folder, "incoming"))
+        catalog.extra.require_cache = True
+        watcher = discovery.Watcher(folder, catalog.extra.cache)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if watcher is None:
-            startup = asyncio.create_task(live.startup()) if live else None
-            yield
-            if startup:
-                await startup
-            return
-        watcher.start()
+        if watcher:
+            watcher.start()
+        startup = asyncio.create_task(live.startup()) if live else None
         try:
             yield
         finally:
-            watcher.stop()
+            if watcher:
+                watcher.stop()
+            if startup:
+                await startup
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     try:
@@ -160,6 +212,13 @@ def create_app(
             "error": "서비스 등록 오류 · validate-services로 확인하세요.",
         }
     profile = observation.Profile(profile_dir, roster, URL) if readonly and profile_dir else None
+    if profile and (deployment.get("collections") or catalog.extra):
+        collections = {
+            name: science.Collection(index.PORTAL, profile.root, deployment["files"], name)
+            for name in deployment.get("collections", [])
+        }
+        catalog.attach(collections, catalog.extra)
+        science.mount(app, collections)
     observed: list[str] = []
     if deployment.get("operations") and profile and registry_dir:
         live = operations.Operations(
@@ -244,7 +303,7 @@ def create_app(
                 "Cross-Origin-Resource-Policy": "same-origin",
                 "X-Frame-Options": "DENY",
                 "Content-Security-Policy": (
-                    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self'; "
                     "connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; "
                     f"base-uri 'none'; form-action 'none'; frame-src {frames}"
                 )
@@ -382,25 +441,41 @@ def create_app(
         raise HTTPException(404)
 
     def locate(item: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
+        if item["id"] in catalog.bound:
+            return catalog.bound[item["id"]]
+        if catalog.extra and item["id"] in catalog.incoming:
+            return catalog.extra.root, item
         if live and profile:
             return operations.verified_source(profile.root, deployment.get("originals", {}), item)
         return root, item
+
+    def registered(identifier: str) -> dict[str, Any]:
+        if identifier in catalog.incoming:
+            return catalog.incoming[identifier]
+        return catalog.items[identifier]
+
+    @app.get("/api/science/{identifier}")
+    def scientific_input(identifier: str, request: Request) -> Response:
+        catalog.refresh()
+        try:
+            base, item = locate(registered(identifier))
+            return science.stream(base, item["path"], item["id"], request)
+        except (KeyError, OSError, ValueError, TypeError, OverflowError, RecursionError):
+            raise HTTPException(404) from None
 
     @app.get("/api/artifacts/{identifier}/dimensions")
     def dimensions(identifier: str) -> JSONResponse:
         catalog.refresh()
         try:
-            return JSONResponse(artifacts.dimensions(*locate(catalog.items[identifier])))
+            return JSONResponse(artifacts.dimensions(*locate(registered(identifier))))
         except (ValueError, KeyError, OSError, SyntaxError, Image.DecompressionBombError):
             raise HTTPException(404) from None
 
     @app.get("/api/artifacts/{identifier}")
     def preview(identifier: str) -> Response:
         catalog.refresh()
-        item = catalog.items.get(identifier)
-        if item is None:
-            raise HTTPException(404)
         try:
+            item = registered(identifier)
             result = artifacts.preview(*locate(item))
             if isinstance(result, tuple):
                 return Response(result[0], media_type=result[1])
@@ -408,6 +483,7 @@ def create_app(
         except (
             ValueError,
             OSError,
+            KeyError,
             ParseError,
             Image.DecompressionBombError,
             SyntaxError,

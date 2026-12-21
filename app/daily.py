@@ -64,7 +64,7 @@ def verify_installation() -> tuple[dict[str, Any], Detached | None]:
     control.ORIGIN = api.URL = f"http://127.0.0.1:{port}"
     roster = registry.load(settings.SERVICES)
     profile = observation.Profile(settings.CONFIG, roster, api.URL)
-    if config.get("operations"):
+    if config.get("operations") or config.get("collections"):
         if profile.managed_service or config.get("display"):
             raise ValueError("Conflicting application profiles")
         return config, None
