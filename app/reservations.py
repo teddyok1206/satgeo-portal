@@ -1,11 +1,14 @@
 """Offline, project-owned experiment identity reservations shared with the reader."""
 
+import ctypes
 import fcntl
 import json
 import os
 import re
 import stat
+import sys
 import uuid
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from app import contract, safe
@@ -183,31 +186,105 @@ def _collect(project: Path, claims: dict[str, str]) -> None:
         claims.setdefault(identifier, "")
 
 
-def _empty_project(project: Path, fd: int) -> bool:
-    """Recognize explicit first-use in an isolated empty CLI project only."""
-    if set(os.listdir(fd)) - {"experiments"}:
-        return False
-    if "experiments" in os.listdir(fd):
-        with safe.directory(project / "experiments") as experiments:
-            if os.listdir(experiments):
-                return False
-    if project.parent.name == "projects":
-        with safe.directory(project.parent) as projects:
-            if set(os.listdir(projects)) != {project.name}:
-                return False
-        with safe.directory(project.parent.parent) as root:
-            return set(os.listdir(root)) == {"projects"}
-    return True
+@dataclass(frozen=True)
+class Revision:
+    """A bounded writer snapshot. Retain bytes to detect same-size, backdated edits."""
+
+    content: bytes
+    inode: int
+    mode: int
+    mtime: int
+    ctime: int
 
 
-def _stamp(fd: int) -> os.stat_result | None:
+def revision(fd: int, name: str) -> Revision:
+    """Read a local writer-owned declaration without following links."""
+    with os.fdopen(
+        os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
+    ) as src:
+        info = os.fstat(src.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_uid != os.getuid()
+            or info.st_dev != os.fstat(fd).st_dev
+            or info.st_size > contract.MAX_BYTES
+        ):
+            raise ValueError("사용자 소유의 단일 일반 선언 파일만 갱신할 수 있습니다.")
+        raw = src.read(contract.MAX_BYTES + 1)
+        if len(raw) != info.st_size or info.st_ctime_ns != os.fstat(src.fileno()).st_ctime_ns:
+            raise ValueError("읽는 중에 선언이 변경됐습니다.")
+        return Revision(
+            raw, info.st_ino, stat.S_IMODE(info.st_mode), info.st_mtime_ns, info.st_ctime_ns
+        )
+
+
+def _exchange(stage: str, name: str, *, fd: int) -> None:
+    """Atomically retain the displaced entry or fail without a destructive fallback."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin" and hasattr(libc, "renameatx_np"):
+        swap = libc.renameatx_np
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        swap = libc.renameat2
+    else:
+        raise ValueError("원문을 보존하는 원자적 파일 교환을 지원하지 않습니다.")
+    # RENAME_SWAP on Darwin and RENAME_EXCHANGE on Linux both have value 2.
+    if swap(fd, os.fsencode(stage), fd, os.fsencode(name), 2):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _matches(fd: int, name: str, expected: Revision) -> bool:
+    """After an exchange only ctime is expected to change."""
     try:
-        info = os.stat(NAME, dir_fd=fd, follow_symlinks=False)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
-        raise ValueError("사용자 소유의 일반 예약 원장만 갱신할 수 있습니다.")
-    return info
+        current = revision(fd, name)
+    except (OSError, ValueError):
+        return False
+    return current == replace(expected, ctime=current.ctime)
+
+
+def commit(fd: int, name: str, previous: Revision, payload: bytes) -> None:
+    """Publish under the official lock, recovering even a late external save.
+
+    Args:
+        fd: Open parent directory under the writer's lock.
+        name: Exact declaration or ledger file name.
+        previous: The revision used to construct the replacement.
+        payload: Fully validated serialized bytes.
+
+    Raises:
+        ValueError: Concurrent change. If the new pathname was also edited, keep
+            both versions and require operator reconciliation.
+        OSError: A file operation failed.
+    """
+    stage = ".portal-" + uuid.uuid4().hex
+    output = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(output, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fchmod(output, previous.mode & 0o777)
+            os.fsync(output)
+        proposed = revision(fd, stage)
+        if proposed.content != payload or revision(fd, name) != previous:
+            raise ValueError("다른 작성자가 선언 또는 예약 원장을 변경했습니다.")
+        _exchange(stage, name, fd=fd)
+    except (OSError, ValueError):
+        os.unlink(stage, dir_fd=fd)
+        raise
+
+    # Never unconditionally unlink the stage here. It now contains the exact
+    # object that occupied the public name at the instant of publication.
+    if not _matches(fd, stage, previous):
+        if _matches(fd, name, proposed):
+            _exchange(stage, name, fd=fd)
+            if _matches(fd, stage, proposed):
+                os.unlink(stage, dir_fd=fd)
+                os.fsync(fd)
+                raise ValueError("외부 저장 충돌로 변경을 거부하고 외부 원문을 복구했습니다.")
+        raise ValueError(f"추가 저장 충돌입니다. 작업을 중단하고 원본과 {stage}를 대조하세요.")
+    os.unlink(stage, dir_fd=fd)
+    os.fsync(fd)
 
 
 def encode(project: str, ledger: contract.Record) -> bytes:
@@ -217,39 +294,6 @@ def encode(project: str, ledger: contract.Record) -> bytes:
     if not contract.same_values(check, ledger):
         raise ValueError("예약 원장을 보존할 수 없습니다.")
     return payload
-
-
-def _store(fd: int, project: str, ledger: contract.Record, previous: os.stat_result | None) -> None:
-    """Commit a reservation durably before publishing any experiment folder."""
-    payload = encode(project, ledger)
-    temp = ".portal-" + uuid.uuid4().hex
-    output = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
-    try:
-        with os.fdopen(output, "wb") as stream:
-            stream.write(payload)
-            if previous:
-                os.fchmod(output, previous.st_mode & 0o777)
-            stream.flush()
-            os.fsync(output)
-        if previous is None:
-            os.link(temp, NAME, src_dir_fd=fd, dst_dir_fd=fd)
-            os.unlink(temp, dir_fd=fd)
-        else:
-            current = _stamp(fd)
-            if (
-                not current
-                or previous.st_ino != current.st_ino
-                or previous.st_ctime_ns != current.st_ctime_ns
-                or previous.st_mtime_ns != current.st_mtime_ns
-            ):
-                raise ValueError("다른 작성자가 예약 원장을 변경했습니다.")
-            os.replace(temp, NAME, src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
-    finally:
-        try:
-            os.unlink(temp, dir_fd=fd)
-        except FileNotFoundError:
-            pass
 
 
 def select(project: Path, series: str, *, record: contract.Record | None = None) -> str:
@@ -270,13 +314,15 @@ def select(project: Path, series: str, *, record: contract.Record | None = None)
     with safe.directory(project) as fd:
         fcntl.flock(fd, fcntl.LOCK_SH if record is None else fcntl.LOCK_EX)
         explicit = record.get("experiment_id") if record is not None else None
-        previous = _stamp(fd)
-        if previous is not None:
-            ledger = _validated(contract.read_record(project, NAME), project.name)
-        elif explicit and _empty_project(project, fd):
-            ledger = initial(project.name)
-        else:
-            raise ValueError("기존 발번 이력을 확인하고 experiment-reservations.json을 준비하세요.")
+        # An empty directory is indistinguishable from total ledger loss.
+        # Only init-project may initialize a previously nonexistent project.
+        try:
+            previous = revision(fd, NAME)
+        except FileNotFoundError:
+            raise ValueError(
+                "예약 원장을 복구하세요. 새 경로는 init-project로 생성하세요."
+            ) from None
+        ledger = _validated(contract.parse_record(previous.content, NAME), project.name)
         scope = ledger["series"]
         if scope != "*" and (
             series not in scope
@@ -298,5 +344,5 @@ def select(project: Path, series: str, *, record: contract.Record | None = None)
             record.update(experiment_id=chosen, experiment_uid=uid)
             contract.encode_record(record, "experiment.yaml")
             claims[chosen.casefold()] = uid
-            _store(fd, project.name, ledger, previous)
+            commit(fd, NAME, previous, encode(project.name, ledger))
         return chosen

@@ -40,7 +40,7 @@ def _init(folder: Path, identifier: str = "DEMO-001") -> int:
 @pytest.fixture
 def target(tmp_path: Path) -> Path:
     project = tmp_path.resolve() / "projects" / "demo"
-    project.mkdir(parents=True)
+    assert _cli("init-project", str(project), "--title", "Synthetic") == 0
     return project / "experiments" / "DEMO-001_test"
 
 

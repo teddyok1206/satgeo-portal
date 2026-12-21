@@ -79,7 +79,8 @@ def _reference(
     ledger = owners.get(exp["project_id"], {})
     uid = exp.get("experiment_uid", "")
     if (
-        ledger is None
+        exp.get("reservation_status") == "unverified"
+        or ledger is None
         or ledger.get(source["experiment_id"].casefold(), "") != uid
         or source.get("experiment_uid", uid) != uid
     ):

@@ -90,16 +90,22 @@ def _collect(
     issues.extend(f"{k} · 중복 실험 ID {v}건 제외" for k, v in counts.items() if v > 1)
     experiments = [e for e in experiments if counts[e["key"].casefold()] == 1]
     owners = lineage.read_owners(root, projects, issues)
-    confirmed = []
+    readable = []
     for exp in experiments:
         claims = owners.get(exp["project_id"], {})
         uid = exp.get("experiment_uid", "")
-        reserved = (claims or {}).get(exp["experiment_id"].casefold(), "")
-        if uid != reserved:
+        reserved = (claims or {}).get(exp["experiment_id"].casefold())
+        if claims is None or (uid and reserved is None):
+            note = "예약 이력 미확인 · 읽기 전용 · 발번 및 확정 인용 금지"
+            issues.append(f"{exp['key']} · {note}")
+            # Never mutate the memoized declaration. Restoring the exact ledger
+            # must clear this warning without touching experiment files.
+            exp = dict(exp, reservation_status="unverified", status_note=note)
+        elif uid != (reserved or ""):
             issues.append(f"{exp['key']} · 실험 예약 원장과 원본 식별자가 달라 제외")
             continue
-        confirmed.append(exp)
-    experiments = sorted(confirmed, key=_latest, reverse=True)
+        readable.append(exp)
+    experiments = sorted(readable, key=_latest, reverse=True)
     # Presentation errors must never revoke a valid research record.
     from app import views
 
@@ -135,7 +141,9 @@ def _collect(
     if adapter is not None:
         storage = adapter.storage(root, projects, storage)
     locations.attach(root, storage, experiments, stamp, issues)
-    graph = relations.graph(projects, experiments, systems)
+    # A readable orphan is not evidence of identity for a graph edge.
+    identified = [e for e in experiments if e.get("reservation_status") != "unverified"]
+    graph = relations.graph(projects, identified, systems)
     publications = lineage.attach(root, projects, experiments, graph, issues, owners, memo)
     return dict(
         indexed_at=stamp,

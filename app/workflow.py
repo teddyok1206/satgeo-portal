@@ -4,9 +4,7 @@ import argparse
 import fcntl
 import os
 import re
-import stat
 import sys
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,13 +88,6 @@ def _allocate(project: Path, args: argparse.Namespace) -> str:
     return target
 
 
-def _revision(fd: int, name: str) -> tuple[int, int, int, int]:
-    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
-        raise ValueError("사용자 소유의 단일 일반 파일만 갱신할 수 있습니다.")
-    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, stat.S_IMODE(info.st_mode)
-
-
 def _update(data: contract.Record, args: argparse.Namespace) -> contract.Record:
     """Apply only the named change to an editable declaration."""
     fields: contract.Record = {"updated_at": _time()}
@@ -105,6 +96,10 @@ def _update(data: contract.Record, args: argparse.Namespace) -> contract.Record:
         if data["status"] == "archived" or action != "set-status" or args.status != "archived":
             raise ValueError("확정된 기록입니다. 재실행에는 새 실행 ID를 사용하세요.")
     if action == "set-status" and args.status == "archived":
+        if "archived_status" in data:
+            raise ValueError(
+                "보관 상태 필드가 이미 있습니다. 기존 원문을 보존하고 충돌을 검토하세요."
+            )
         fields["archived_status"] = data["status"]
     if action == "add-artifact":
         artifact = {"path": args.relative}
@@ -147,8 +142,8 @@ def _edit(folder: Path, args: argparse.Namespace) -> str:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if run and contract.read_record(experiment, "experiment.yaml").get("status") == "archived":
             raise ValueError("보관한 실험의 실행은 변경할 수 없습니다.")
-        revision = _revision(fd, name)
-        data = contract.read_record(folder, name)
+        revision = reservations.revision(fd, name)
+        data = contract.parse_record(revision.content, name)
         contract.check_schema(data, run=run)
         data = _update(data, args)
         result = contract.load_experiment(experiment, proposed=(folder, data))
@@ -157,20 +152,7 @@ def _edit(folder: Path, args: argparse.Namespace) -> str:
             raise ValueError("실행 ID를 확인하세요.")
         # Serialize only after validating all references, including sibling runs.
         payload = contract.encode_record(data, name)
-        temporary = ".portal-" + uuid.uuid4().hex
-        output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
-        try:
-            with os.fdopen(output, "wb") as stream:
-                stream.write(payload)
-                os.fchmod(output, revision[-1] & 0o777)
-                stream.flush()
-                os.fsync(output)
-            if _revision(fd, name) != revision:
-                raise ValueError("다른 작성자가 선언을 변경했습니다.")
-            os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
-        except BaseException:
-            os.unlink(temporary, dir_fd=fd)
-            raise
+        reservations.commit(fd, name, revision, payload)
     return f"{data['experiment_id']} {data.get('run_id', '')} · {data['status']}"
 
 

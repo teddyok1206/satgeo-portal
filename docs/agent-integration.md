@@ -12,8 +12,8 @@
 cd "$HOME/satgeo-portal"
 sandbox="$(mktemp -d)"
 sandbox="$(cd "$sandbox" && pwd -P)"
-mkdir "$sandbox/demo"
-experiment="$sandbox/demo/experiments/DEMO-001_sample-check"
+./portal init-project "$sandbox/projects/demo" --title '가상 프로젝트'
+experiment="$sandbox/projects/demo/experiments/DEMO-001_sample-check"
 ./portal init-experiment "$experiment" --project-id demo --series-id DEMO --experiment-id DEMO-001 --title '집계 방식 검산'
 ./portal init-run "$experiment/runs/r01"
 ./portal init-run "$experiment/runs/r02"
