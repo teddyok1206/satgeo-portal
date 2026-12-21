@@ -35,6 +35,7 @@ export type Service = {
   documentation: string;
   log?: string;
   warning?: string;
+  managed_display?: boolean;
   observation?: 'process' | 'health' | 'display' | 'blocked';
 };
 export type Action = 'start' | 'stop' | 'restart';
@@ -58,6 +59,7 @@ export type State = {
     | 'degraded'
     | 'unreachable'
     | 'unknown';
+  last_healthy?: string;
   checked_at: string;
   verified: boolean;
   pid?: number;
@@ -94,6 +96,7 @@ export const observationLabels = {
   blocked: '조회 보류',
 };
 export type ServicesResponse = {
+  build?: string;
   observation?: {
     build: string;
     notes: Record<string, ObservationNote>;
@@ -168,6 +171,7 @@ export function expireObservations(data: ServicesResponse, now: number) {
         ...unknown,
         checked_at: state.checked_at,
         stale: true,
+        last_healthy: state.last_healthy,
         history: state.history,
         errors: state.errors,
         error: '확인 시간이 지나 상태를 다시 조회해야 합니다.',

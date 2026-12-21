@@ -21,6 +21,7 @@ import {
 } from './model.ts';
 import {Empty, Head, RunSelect, Section, Select, Status, usePortal} from './ui.tsx';
 import {Figure} from './artifacts.tsx';
+import {ComparisonPanes} from './image-viewport.tsx';
 import {MetricValue} from './research.tsx';
 
 function Diff({
@@ -49,7 +50,7 @@ function Diff({
       {!rows.length ? (
         <Empty>다른 값이 없습니다.</Empty>
       ) : (
-        <table className="diff">
+        <table className="diff" data-scientific="">
           <thead>
             <tr>
               <th>항목</th>
@@ -90,7 +91,7 @@ function MetricDiff({
   if (!keys.length) return <Empty>기록된 정량 지표가 없습니다.</Empty>;
   return (
     <>
-      <table className="diff metrics">
+      <table className="diff metrics" data-scientific="">
         <thead>
           <tr>
             <th>지표</th>
@@ -288,10 +289,10 @@ export function Compare() {
             </>
           )}
           <Section>그림 비교</Section>
-          <div className="split pictures">
+          <ComparisonPanes name="pictures">
             <Pictures key={JSON.stringify(ca)} {...a} />
             <Pictures key={JSON.stringify(cb)} {...b} />
-          </div>
+          </ComparisonPanes>
           <Section>실험 노트</Section>
           <div className="split notes">
             {[a, b].map((s) => (

@@ -115,10 +115,12 @@ def _recover(temp: Path, target: Path) -> None:
     source = shutil.copytree(ROOT / "templates/module", temp / "metric-count")
     renderer = source / "index.tsx"
     renderer.write_text(
-        renderer.read_text().replace(
+        renderer.read_text()
+        .replace(
             "{inputs}: ModuleProps) {",
-            "{inputs, config}: ModuleProps) {\n  if(config.title==='Unavailable') throw Error('Fixture');",
+            "{inputs, config, motion}: ModuleProps) {\n  if(config.title==='Unavailable') throw Error('Fixture');",
         )
+        .replace("<p>", '<p data-policy={motion?.level} data-duration={motion?.duration("fast")}>')
     )
     data = temp / "samples"
     _prepare(data)
@@ -169,6 +171,12 @@ def _browse(url: str) -> None:
             panel = page.locator('[data-module="metric-count"][data-panel=count]')
             expect(panel.locator("h3")).to_have_text("Count")
             expect(panel.locator("p")).to_contain_text("2개")
+            expect(panel.locator("p")).to_have_attribute("data-policy", "subtle")
+            expect(panel.locator("p")).to_have_attribute("data-duration", "120")
+            page.goto(url + "/#/settings")
+            page.locator('input[name="motion"][value="off"]').check()
+            page.go_back()
+            expect(panel.locator("p")).to_have_attribute("data-duration", "0")
             expect(page.locator("[data-pixels]")).to_contain_text("3200 × 400")
             page.locator("[data-viewport]").hover()
             expect(page.locator("[data-pixels]")).to_contain_text("x ")

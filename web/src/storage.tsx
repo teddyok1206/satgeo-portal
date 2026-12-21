@@ -1,6 +1,17 @@
 import {useState} from 'react';
 import {ArrowUpRight, Folder, Network, Search} from 'lucide-react';
-import {bytes, change, date, includesAll, link, tree, type Tree} from './model.ts';
+import {
+  bytes,
+  change,
+  date,
+  display,
+  includesAll,
+  link,
+  statuses,
+  tree,
+  type Tree,
+} from './model.ts';
+import {useIndicator} from './motion/hooks.ts';
 import {
   Capacity,
   Empty,
@@ -20,7 +31,7 @@ function Branch({node, open, root = false}: {node: Tree; open: boolean; root?: b
       <span>{node.name}</span>
       {node.entries.map(
         ({project_id: project, dataset_id: dataset, availability, size}, index) => (
-          <span className="row wrap" key={index}>
+          <span className="row wrap" data-availability={availability} key={index}>
             {project && (
               <a href={link('projects', project)}>
                 {project}
@@ -62,6 +73,7 @@ export function StoragePage() {
   const project = route.query.get('project') || '';
   const device =
     catalog.storage.find((d) => d.id === route.query.get('device')) || catalog.storage[0];
+  const indicator = useIndicator(device?.id || '');
   if (!device) return <Empty>등록된 저장소가 없습니다.</Empty>;
   const rows = device.entries.filter(
     (item) =>
@@ -85,24 +97,38 @@ export function StoragePage() {
       >
         저장공간
       </Head>
-      <nav className="tabs" aria-label="저장장치">
-        {catalog.storage.map((d) => (
-          <a
-            href={link('storage', '', {device: d.id})}
-            aria-current={d === device ? 'page' : undefined}
-            key={d.id}
-            onClick={() => setSearch('')}
-          >
-            {d.title}
-          </a>
-        ))}
+      <nav ref={indicator} className="tabs storage-tabs" aria-label="저장장치">
+        {catalog.storage.map((d) => {
+          // Highlight recorded associations only, irrespective of current mount state.
+          const related =
+            !!project && d.entries.some((entry) => entry.project_id === project);
+          const summary =
+            display(statuses, d.status) +
+            (related ? ' · 선택 프로젝트의 등록 경로 있음' : '');
+          return (
+            <a
+              href={link('storage', '', {device: d.id, project})}
+              aria-current={d === device ? 'page' : undefined}
+              key={d.id}
+              data-device={d.id}
+              data-connection={d.status}
+              data-related={related || undefined}
+              title={summary}
+              aria-label={d.title + ' · ' + summary}
+              onClick={() => setSearch('')}
+            >
+              {d.title}
+              {related && <Network aria-hidden="true" />}
+            </a>
+          );
+        })}
       </nav>
-      <div className="row wrap device-head">
+      <div className="row wrap device-head" data-connection={device.status} key={device.id}>
         <h2>{device.title}</h2>
         <Status value={device.status} />
       </div>
       <p className="subtle">{device.source}</p>
-      <Capacity device={device} />
+      <Capacity key={device.id + '-usage'} device={device} />
       <Facts
         rows={[
           ['전체 용량', bytes(device.total)],
@@ -156,7 +182,7 @@ export function StoragePage() {
       )}
       <Section>누락 및 미확인 의존성</Section>
       {device.missing.length ? (
-        <ul>
+        <ul className="storage-missing">
           {device.missing.map((text, i) => (
             <li key={i}>{text}</li>
           ))}

@@ -1,7 +1,16 @@
+import {useIndicator} from './motion/hooks.ts';
 import {useMonitor} from './monitor.tsx';
 import {viewerTarget, stateFor} from './services.ts';
 import {NewTab, LaunchWarning} from './web-access.tsx';
-import {createContext, useContext, useState, useRef, useEffect, type ReactNode} from 'react';
+import {
+  createContext,
+  useContext,
+  useState,
+  useRef,
+  useEffect,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {
   ArrowUpRight,
   Table2,
@@ -48,6 +57,9 @@ export interface Workspace {
   route: Route;
   checked: Choice[];
   setChecked: (next: Choice[]) => void;
+  arrivals?: ReadonlySet<string>;
+  lastExperiment?: string;
+  updateQuery?: (hash: string) => void;
 }
 export const Context = createContext<Workspace | null>(null);
 export const usePortal = () => useContext(Context)!;
@@ -326,7 +338,13 @@ export function Capacity({device}: {device: Storage}) {
   const {total, available} = device;
   if (!total || available == null) return <span className="subtle">용량 미확인</span>;
   return (
-    <div className="capacity">
+    <div
+      className="capacity"
+      data-fill=""
+      style={
+        {'--fill': Math.max(0, Math.min(1, (total - available) / total))} as CSSProperties
+      }
+    >
       <meter
         min="0"
         max={total}
@@ -352,7 +370,10 @@ export function DeviceList({all = false}: {all?: boolean}) {
               ? 'active'
               : '')
           }
-          href={link('storage', '', {device: d.id})}
+          href={link('storage', '', {
+            device: d.id,
+            project: all ? (route.query.get('project') ?? undefined) : undefined,
+          })}
           key={d.id}
         >
           <div className="row">
@@ -405,8 +426,9 @@ export function Modal({
 
 export function Tabs({items, selected}: {items: [string, string][]; selected: string}) {
   const {route} = usePortal();
+  const indicator = useIndicator(selected);
   return (
-    <nav className="tabs" aria-label="실험 섹션">
+    <nav ref={indicator} className="tabs experiment-tabs" aria-label="실험 섹션">
       {items.map(([id, label]) => (
         <a
           href={change(route, {tab: id, artifact: undefined, kind: undefined})}

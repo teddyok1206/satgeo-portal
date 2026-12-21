@@ -1,0 +1,258 @@
+/* Opt in navigation chrome only. No page snapshots, inherited opacity or transforms on research data. */
+@keyframes enter-page {
+  from {
+    opacity: 0.42;
+    translate: 0 var(--travel-page);
+  }
+}
+@keyframes enter-list {
+  from {
+    opacity: 0.6;
+    translate: 0 var(--travel-list);
+  }
+}
+@keyframes draw-orbit {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.opening {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  font-size: var(--label-size);
+  color: var(--dim);
+  gap: var(--space-2);
+  animation: enter-page var(--motion-fast) var(--ease-out);
+}
+.opening svg {
+  width: 88px;
+  color: var(--accent);
+}
+.opening strong {
+  letter-spacing: 0.21em;
+  margin-inline-start: 0.21em;
+}
+.orbit {
+  stroke: #e5ddff;
+  stroke-dasharray: 1;
+  animation: draw-orbit var(--motion-extended) var(--ease-in-out) both;
+}
+.workspace :is(.page-heading h1, .detail-header h1),
+.workspace > .filters {
+  animation: enter-page var(--motion-normal) var(--ease-out);
+}
+.search-box[open] {
+  animation: enter-page var(--motion-medium) var(--ease-out);
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.shade,
+.search-box[open]::backdrop {
+  animation: fade-in var(--motion-normal) var(--ease-out);
+}
+:is(.nav, .explorer, .recent, .quick-links, .relation, .hits, .tabs) a,
+:is(.toolbar, .open-tabs, .filters) button,
+.find,
+.device,
+.open-tabs > div {
+  transition:
+    color var(--motion-feedback) var(--ease-out),
+    background-color var(--motion-feedback) var(--ease-out),
+    border-color var(--motion-normal) var(--ease-out);
+}
+:is(.toolbar, .open-tabs, .filters) button svg,
+.find svg {
+  transition:
+    translate var(--motion-micro) var(--ease-out),
+    scale var(--motion-fast) var(--ease-out);
+}
+:is(.toolbar, .open-tabs, .filters) button:active:not(:disabled) svg,
+.find:active svg {
+  translate: 0 var(--travel-press);
+}
+.nav,
+.experiment-tabs,
+.storage-tabs,
+.open-tabs {
+  position: relative;
+}
+:is(.nav, .experiment-tabs, .storage-tabs)::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--accent);
+  border-radius: 2px;
+  left: 0;
+  transition:
+    transform var(--motion-normal) var(--ease-out),
+    width var(--motion-normal) var(--ease-out);
+}
+.nav::before {
+  top: 0;
+  width: 2px;
+  height: calc(var(--indicator-height, 0px) * 0.56);
+  transform: translateY(calc(var(--indicator-y, 0px) + var(--indicator-height, 0px) * 0.22));
+}
+:is(.experiment-tabs, .storage-tabs)::before {
+  bottom: 0;
+  width: var(--indicator-width, 0px);
+  height: 2px;
+  transform: translateX(var(--indicator-x, 0px));
+}
+:is(.experiment-tabs, .storage-tabs) a[aria-current] {
+  border-color: transparent;
+}
+/* Keep panel contents mounted, including explorer state. Inline resizing remains direct. */
+.body > aside {
+  width: var(--pane-size);
+  --slide: var(--motion-medium);
+  transition:
+    margin var(--slide) var(--ease-out),
+    translate var(--slide) var(--ease-out),
+    visibility var(--motion-instant);
+}
+.shell[data-focused='true'] aside {
+  --slide: var(--motion-slow);
+}
+.body > aside[data-resizing] {
+  transition: none;
+}
+.body > aside[aria-hidden='true'] {
+  visibility: hidden;
+  transition-delay: 0s, 0s, var(--slide);
+}
+.left-pane[aria-hidden='true'] {
+  margin-left: calc(-1 * min(var(--pane-size), 30vw));
+}
+.right-pane[aria-hidden='true'] {
+  margin-right: calc(-1 * min(var(--pane-size), 30vw));
+}
+@media (max-width: 1130px) {
+  .right-pane[aria-hidden='true'] {
+    margin-right: 0;
+    translate: 100% 0;
+  }
+}
+@media (max-width: 800px) {
+  .left-pane[aria-hidden='true'] {
+    margin-left: 0;
+    translate: -100% 0;
+  }
+}
+.open-tabs > div {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.open-tabs > div > * {
+  flex: none;
+}
+.open-tabs > div a {
+  cursor: grab;
+}
+.open-tabs > div a:active {
+  cursor: grabbing;
+}
+.open-tabs > button[aria-pressed='true'] {
+  color: var(--accent);
+}
+html:is([data-motion='full'], [data-motion='subtle'])
+  .open-tabs
+  > button[aria-pressed='true']
+  svg {
+  scale: 1.12;
+}
+.research tr[data-experiment] {
+  transition:
+    background-color var(--motion-feedback) var(--ease-out),
+    box-shadow var(--motion-normal) var(--ease-out);
+}
+.research tr:is([data-recent], :focus-within) {
+  background-color: color-mix(in srgb, var(--selected) 47%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.research tr[data-arrival] {
+  box-shadow: inset 2px 0 var(--good);
+  animation: arrival var(--motion-highlight) var(--ease-out);
+}
+@keyframes arrival {
+  from {
+    background-color: color-mix(in srgb, var(--good) 17%, transparent);
+  }
+}
+.workspace[data-page='experiments'] .research .topic {
+  animation: enter-list var(--motion-fast) var(--ease-out);
+}
+.motion-settings {
+  margin-block: var(--space-6);
+}
+.motion-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.motion-options label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--soft);
+  border: var(--stroke);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition:
+    color var(--motion-feedback),
+    background-color var(--motion-feedback),
+    border-color var(--motion-feedback);
+}
+.motion-options label:hover {
+  background: var(--hover);
+}
+.motion-options label:has(:checked) {
+  color: var(--accent);
+  background: var(--selected);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.motion-options input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.motion-options label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.motion-options .choice-check {
+  width: 14px;
+  animation: enter-list var(--motion-fast) var(--ease-out);
+}
+.motion-options label:not(:has(:checked))::after {
+  content: '';
+  width: 14px;
+}
+.motion-settings p {
+  color: var(--dim);
+  font-size: 13px;
+}
+/* Avoid replaying decorative entrances when returning from a background tab. */
+html:is([data-motion='off'], [data-hidden='true']) *,
+html:is([data-motion='off'], [data-hidden='true']) *::before,
+html:is([data-motion='off'], [data-hidden='true']) *::after,
+html:is([data-motion='off'], [data-hidden='true']) dialog::backdrop {
+  transition: none !important;
+  animation-duration: var(--motion-instant) !important;
+  animation-delay: var(--motion-instant) !important;
+}

@@ -1,3 +1,4 @@
+import type {Motion} from './motion/tokens.ts';
 import type {ComponentType} from 'react';
 import type {Artifact, Experiment, Metric, Run} from './model.ts';
 
@@ -53,8 +54,11 @@ export interface Viewport {
   y: number;
 }
 export type Interaction =
-  {type: 'viewport'; value: Viewport} | {type: 'hover' | 'selection'; value: string | null};
+  | {type: 'viewport'; value: Viewport; fit?: true}
+  | {type: 'hover' | 'selection'; value: string | null};
 export interface InteractionState {
+  /** Optional intent shared by a sync group only for explicit fit commands. */
+  fit?: boolean;
   viewport: Viewport;
   hover: string | null;
   selection: string | null;
@@ -63,6 +67,8 @@ export type ModuleInput =
   | {type: 'metrics'; metrics: Record<string, Metric>; source: string}
   | {type: 'artifact'; artifact: Artifact; source: string};
 export interface ModuleProps {
+  /** Read-only UI policy. Never interpolate observed values or incoming pixels. */
+  motion?: Readonly<Motion>;
   inputs: Record<string, ModuleInput>;
   config: Record<string, unknown>;
   state: InteractionState;
@@ -96,18 +102,20 @@ export function updateInteraction(
   {key, event}: {key: string; event: Interaction},
 ): Events {
   const previous = groups.get(key) || initial;
-  const value = event.type === 'viewport' ? clampView(event.value) : event.value;
-  if (previous[event.type] === value) return groups;
+  if (event.type !== 'viewport') {
+    if (previous[event.type] === event.value) return groups;
+    return new Map(groups).set(key, {...previous, [event.type]: event.value});
+  }
+  const viewport = clampView(event.value);
+  const fit = event.fit === true && event.value.zoom === 1;
   if (
-    event.type === 'viewport' &&
-    value &&
-    typeof value === 'object' &&
-    previous.viewport.zoom === value.zoom &&
-    previous.viewport.x === value.x &&
-    previous.viewport.y === value.y
+    Boolean(previous.fit) === fit &&
+    previous.viewport.zoom === viewport.zoom &&
+    previous.viewport.x === viewport.x &&
+    previous.viewport.y === viewport.y
   )
     return groups;
-  return new Map(groups).set(key, {...previous, [event.type]: value});
+  return new Map(groups).set(key, {...previous, viewport, fit});
 }
 export function resolveInputs(
   panel: Panel,

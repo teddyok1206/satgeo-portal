@@ -35,6 +35,8 @@ PATHS = (
     r"demo/projects/demo/publications\.yaml",
     r"demo/projects/demo/(?:experiments/DEMO-[0-9]+_curve/(?:runs/r[0-9]+/)?[a-z.]+|series/DEMO/view.yaml)",
     r"web/(?:package(?:-lock)?\.json|tsconfig\.json|\.gitignore|\.prettierignore)",
+    r"web/src/motion/(?:tokens|presets|transitions|hooks)\.ts",
+    r"web/src/motion/provider\.tsx",
     r"web/(?:scripts|src|tests)/(?:modules/[a-z0-9-]+/)?[a-z0-9.-]+\.(?:ts|tsx|mjs|svg|json|css|html)",
 )
 SECRET = re.compile(

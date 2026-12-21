@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} from 'react';
 import {ArrowUpRight, Focus, HardDrive, Minus, Plus, Scan, Search} from 'lucide-react';
 import {
   change,
@@ -8,10 +8,14 @@ import {
   kinds,
   link,
   target,
+  projectNodes,
   type GraphNode,
 } from './model.ts';
 import {Empty, Glyph, Head, Relations, Section, Select, Viewer, usePortal} from './ui.tsx';
-import {layout} from './layout.ts';
+import {frameCamera, stableLayout, type Frame, type Position} from './layout.ts';
+import {useMotion} from './motion/provider.tsx';
+import {easeOut} from './motion/transitions.ts';
+import {traceProvenance} from './provenance.ts';
 
 const palette: Record<string, string> = {
   project: '#b4a2fe',
@@ -26,7 +30,6 @@ const palette: Record<string, string> = {
   funded_project: '#f0ce74',
 };
 const color = (kind: string) => (Object.hasOwn(palette, kind) ? palette[kind] : '#a7a9b6');
-const home = {x: 0, y: 0, z: 1};
 function label(node: GraphNode) {
   const text =
     node.kind === 'experiment' && node.experiment_key
@@ -34,13 +37,138 @@ function label(node: GraphNode) {
       : node.label;
   return text.length > 22 ? text.slice(0, 21) + '…' : text;
 }
+type Camera = ReturnType<typeof frameCamera> & {fly?: boolean};
+const transform = (view: Camera) =>
+  `translate(${450 + view.x} ${300 + view.y}) scale(${view.z}) translate(-450 -300)`;
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** Each motion is finite. Panning, wheel zoom, and tab changes cancel it. */
+function tween(duration: number, paint: (progress: number) => void) {
+  const start = performance.now();
+  let request = 0;
+  function step(now: number) {
+    const t = (now - start) / duration;
+    paint(easeOut(t));
+    if (t < 1) request = requestAnimationFrame(step);
+  }
+  step(start);
+  return () => cancelAnimationFrame(request);
+}
+
+function useCamera(canvas: RefObject<SVGSVGElement | null>, view: Camera, duration: number) {
+  const rendered = useRef(view);
+  useLayoutEffect(() => {
+    const camera = canvas.current?.querySelector<SVGGElement>('[data-graph-camera]');
+    if (!camera) return;
+    const from = rendered.current;
+    const paint = (next: Camera) => {
+      rendered.current = next;
+      camera.setAttribute('transform', transform(next));
+      camera.style.setProperty('--inverse', String(1 / next.z));
+    };
+    if (
+      !view.fly ||
+      !duration ||
+      (from.x === view.x && from.y === view.y && from.z === view.z)
+    ) {
+      paint(view);
+      return;
+    }
+    // Only change the SVG camera and inverse glyph scale, never React state per frame.
+    return tween(duration, (t) =>
+      paint({
+        x: lerp(from.x, view.x, t),
+        y: lerp(from.y, view.y, t),
+        z: lerp(from.z, view.z, t),
+      }),
+    );
+  }, [canvas, view, duration]);
+  return rendered;
+}
+
+/** Move only arriving experiments and their incident line ends on a fresh index. */
+function useNewNodes(
+  canvas: RefObject<SVGSVGElement | null>,
+  frame: Frame,
+  snapshot: GraphNode[],
+  duration: number,
+) {
+  const prior = useRef(snapshot);
+  useLayoutEffect(() => {
+    const root = canvas.current;
+    const previous = prior.current;
+    prior.current = snapshot;
+    if (!root || previous === snapshot || !duration || !frame.points.some((p) => p.origin))
+      return;
+    const known = new Set(previous.map((n) => n.id));
+    const nodes = root.querySelectorAll<SVGGElement>('.node');
+    const lines = root.querySelectorAll<SVGLineElement>('line');
+    const moves = frame.points.flatMap((p, i) =>
+      p.origin && !known.has(p.node.id) ? [{p, start: p.origin, element: nodes[i]}] : [],
+    );
+    const incident = frame.lines.flatMap(({a, b}, i) =>
+      [a, b].flatMap((p, j) =>
+        p.origin && !known.has(p.node.id)
+          ? [{p, start: p.origin, element: lines[i], end: j + 1}]
+          : [],
+      ),
+    );
+    function paint(t: number) {
+      for (const {p, start, element} of moves)
+        element.setAttribute(
+          'transform',
+          `translate(${lerp(start.x, p.x, t)} ${lerp(start.y, p.y, t)})`,
+        );
+      for (const {p, start, element, end} of incident) {
+        element.setAttribute('x' + end, String(lerp(start.x, p.x, t)));
+        element.setAttribute('y' + end, String(lerp(start.y, p.y, t)));
+      }
+    }
+    if (!moves.length) return;
+    const stop = tween(duration, paint);
+    return () => {
+      stop();
+      paint(1);
+    };
+  }, [canvas, frame, snapshot, duration]);
+}
+
+function useTraceStep(key: string, last: number, delay: number) {
+  const [step, setStep] = useState(last);
+  const shown = useRef('');
+  useLayoutEffect(() => {
+    if (!delay || !last || shown.current === key) {
+      shown.current = key;
+      setStep(last);
+      return;
+    }
+    setStep(0);
+    const timers = Array.from({length: last}, (_, i) =>
+      window.setTimeout(
+        () => {
+          if (i + 1 === last) shown.current = key;
+          setStep(i + 1);
+        },
+        delay * (i + 1),
+      ),
+    );
+    return () => timers.forEach((timer) => clearTimeout(timer));
+  }, [key, last, delay]);
+  return step;
+}
+
 export function Graph() {
-  const {catalog, route} = usePortal();
+  const {catalog, route, updateQuery} = usePortal();
+  const firstClick = useRef('');
   const {nodes, edges} = catalog.graph;
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
+  const filter = route.query.get('kind') || '';
+  const project = route.query.get('project') || '';
+  const motion = useMotion();
+  const [onScreen, setOnScreen] = useState(true);
+  const [instant, setInstant] = useState(false);
+  const [replay, setReplay] = useState(0);
   const [hover, setHover] = useState('');
-  const [view, setView] = useState(home);
   const [labelScale, setLabelScale] = useState(1);
   const drag = useRef<{x: number; y: number; px: number; py: number; moved: boolean} | null>(
     null,
@@ -50,12 +178,27 @@ export function Graph() {
   const selected = nodes.find((n) => n.id === id && isResolvedNode(n, catalog));
   const local = !!selected && route.query.get('local') === '1';
   const focus = local ? selected!.id : '';
-  const active = hover || selected?.id;
-  const matches = nodes.filter(
-    (n) =>
-      (!filter || filter === n.kind) && includesAll(search, n.id, n.label, n.kind, n.path),
+  const trace = useMemo(() => traceProvenance(catalog, selected), [catalog, selected]);
+  const delay = onScreen && !instant ? motion.duration('fast') : 0;
+  const step = useTraceStep(JSON.stringify([id, replay]), trace?.last ?? 0, delay);
+  const traced = (key: string) => (trace?.nodeSteps.get(key) ?? Infinity) <= step;
+  const active = (trace ? undefined : hover) || selected?.id;
+  const scoped = useMemo(
+    () => projectNodes(catalog.graph, project),
+    [catalog.graph, project],
   );
-  const matchIds = new Set(matches.map((n) => n.id));
+  const matches = useMemo(
+    () =>
+      search
+        ? scoped.filter(
+            (n) =>
+              (!filter || filter === n.kind) &&
+              includesAll(search, n.id, n.label, n.kind, n.path),
+          )
+        : [],
+    [scoped, filter, search],
+  );
+  const matchIds = useMemo(() => new Set(matches.map((n) => n.id)), [matches]);
   const neighbors = useMemo(() => {
     const graph = new Map<string, Set<string>>();
     for (const node of nodes) graph.set(node.id, new Set());
@@ -65,31 +208,70 @@ export function Graph() {
     }
     return graph;
   }, [nodes, edges]);
-  const {points, lines} = useMemo(() => {
-    const list = nodes.filter(
-      (n) =>
-        (!focus || focus === n.id || neighbors.get(focus)?.has(n.id)) &&
-        (!filter || n.kind === filter || focus === n.id),
-    );
-    const key = focus || id;
-    if (list.length > 600) {
-      const shown = key
-        ? [
-            ...list.filter((n) => n.id === key || neighbors.get(key)?.has(n.id)),
-            ...list.filter((n) => n.id !== key && !neighbors.get(key)?.has(n.id)),
-          ]
-        : list;
-      if (key) shown.sort((a, b) => Number(b.id === key) - Number(a.id === key));
-      return layout(shown.slice(0, 600), edges, focus);
-    }
-    return layout(list, edges, focus);
-  }, [nodes, edges, neighbors, filter, focus, id]);
+  const subset = useMemo(
+    () =>
+      scoped.filter(
+        (n) =>
+          (!focus || focus === n.id || neighbors.get(focus)?.has(n.id)) &&
+          (!filter || filter === n.kind || focus === n.id),
+      ),
+    [scoped, focus, neighbors, filter],
+  );
+  const bounded = useMemo(() => {
+    if (nodes.length <= 600) return nodes;
+    if (!selected) return subset.slice(0, 600);
+    const priority = (n: GraphNode) =>
+      n === selected
+        ? 3
+        : trace?.nodeSteps.has(n.id)
+          ? 2
+          : neighbors.get(selected.id)?.has(n.id)
+            ? 1
+            : 0;
+    return [...subset].sort((a, b) => priority(b) - priority(a)).slice(0, 600);
+  }, [nodes, subset, selected, trace, neighbors]);
+  const previous = useRef(new Map<string, Position>());
+  const atlas = useMemo(
+    () => stableLayout(bounded, edges, previous.current),
+    [bounded, edges],
+  );
+  useLayoutEffect(() => {
+    previous.current = new Map(atlas.points.map((p) => [p.node.id, p]));
+  }, [atlas]);
+  const frame = useMemo(() => {
+    if (!focus && !filter && !project) return atlas;
+    const ids = new Set(subset.map((n) => n.id));
+    return {
+      points: atlas.points.filter((p) => ids.has(p.node.id)),
+      lines: atlas.lines.filter(({edge}) => ids.has(edge.source) && ids.has(edge.target)),
+    };
+  }, [atlas, subset, focus, filter, project]);
+  const {points, lines} = frame;
+  const hiddenSteps =
+    trace && trace.stages.some(({node}) => !points.some((p) => p.node.id === node.id));
+  const fit = () => frameCamera(points, focus);
+  const [view, setView] = useState<Camera>(fit);
+  const travel = onScreen ? motion.duration('extended') : 0;
+  const rendered = useCamera(canvas, view, travel);
+  useNewNodes(canvas, frame, nodes, travel);
+  useLayoutEffect(() => {
+    setView({...fit(), fly: true});
+    setHover('');
+  }, [focus, filter, project]);
   const labels = new Set<string>();
   const areas: number[][] = [];
   const emphasized = (n: GraphNode) =>
-    !active || n.id === active || neighbors.get(active)?.has(n.id);
+    !active || n.id === active || (trace ? traced(n.id) : neighbors.get(active)?.has(n.id));
   const radius = (n: GraphNode) =>
-    n.id === active ? 10 : n.kind === 'project' ? 8 : n.kind === 'experiment' ? 5 : 4;
+    n.id === active
+      ? 10
+      : traced(n.id)
+        ? 7
+        : n.kind === 'project'
+          ? 8
+          : n.kind === 'experiment'
+            ? 5
+            : 4;
   const priority = (n: GraphNode) =>
     n.id === active ? 10 : n.kind === 'project' ? 9 : n.kind === 'experiment' ? 5 : 1;
   const candidates = points.filter(
@@ -113,7 +295,9 @@ export function Graph() {
     areas.push([left, top, half]);
   }
   function zoom(scale: number, px = 450, py = 300) {
-    setView((last) => {
+    const current = rendered.current;
+    setView((previous) => {
+      const last = previous.fly ? current : previous;
       const z = Math.max(0.35, Math.min(8, last.z * scale));
       const ratio = z / last.z;
       return {
@@ -138,16 +322,26 @@ export function Graph() {
       if (scale) setLabelScale(Math.min(2.5, Math.max(0.9, 1 / scale)));
     });
     observer.observe(element);
+    const visible = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting));
+    visible.observe(element);
     element.addEventListener('wheel', wheel, {passive: false});
     return () => {
       observer.disconnect();
+      visible.disconnect();
       element.removeEventListener('wheel', wheel);
     };
   }, []);
-  useEffect(() => {
-    setView(home);
-    setHover('');
-  }, [focus, filter]);
+  function center(node: GraphNode, replace = false) {
+    if (focus === node.id) {
+      setView({...fit(), fly: true});
+      return;
+    }
+    const next = change(route, {node: node.id, local: '1'});
+    // A double-click is one navigation, even when its first click selected the node.
+    if (replace && updateQuery) updateQuery(next);
+    else location.hash = next;
+  }
+  const clear = change(route, {node: undefined, local: undefined});
   function select(node: GraphNode) {
     location.hash = change(route, {node: node.id});
   }
@@ -182,11 +376,29 @@ export function Graph() {
           />
         </label>
         <Select
+          title="프로젝트"
+          empty="전체 프로젝트"
+          value={project}
+          options={catalog.projects.map((p) => [p.id, p.title])}
+          select={(value) =>
+            (location.hash = change(route, {
+              project: value || undefined,
+              node: undefined,
+              local: undefined,
+            }))
+          }
+        />
+        <Select
           title="노드 유형"
           empty="모든 유형"
           value={filter}
           options={[...new Set(nodes.map((n) => n.kind))].map((k) => [k, display(kinds, k)])}
-          select={setFilter}
+          select={(value) =>
+            (location.hash = change(route, {
+              kind: value || undefined,
+              node: local ? id || undefined : undefined,
+            }))
+          }
         />
         <a
           className="button"
@@ -199,7 +411,7 @@ export function Graph() {
           title={!selected ? '노드를 먼저 선택하세요' : '한 단계 이웃 보기'}
           disabled={!selected}
           aria-pressed={local}
-          onClick={() => (location.hash = change(route, {local: '1'}))}
+          onClick={() => selected && center(selected)}
         >
           <Focus />
           로컬 그래프
@@ -230,13 +442,24 @@ export function Graph() {
           )}
         </div>
       )}
-      <div className="graph">
+      <div className="graph" data-static={!onScreen || (!!trace && !delay)}>
         <svg
           aria-label="연구 관계망"
           ref={canvas}
           viewBox="0 0 900 600"
           onPointerDown={(e) => {
-            drag.current = {x: view.x, y: view.y, px: e.clientX, py: e.clientY, moved: false};
+            // Freeze the rendered camera before recording a gesture mid-flight.
+            if (view.fly) {
+              const {x, y, z} = rendered.current;
+              setView({x, y, z});
+            }
+            drag.current = {
+              x: rendered.current.x,
+              y: rendered.current.y,
+              px: e.clientX,
+              py: e.clientY,
+              moved: false,
+            };
           }}
           onPointerMove={(e) => {
             const start = drag.current;
@@ -247,22 +470,31 @@ export function Graph() {
             e.currentTarget.setPointerCapture(e.pointerId);
             start.moved = true;
             const factor = e.currentTarget.getScreenCTM()!.a;
-            setView({...view, x: start.x + dx / factor, y: start.y + dy / factor});
+            setView({
+              z: rendered.current.z,
+              x: start.x + dx / factor,
+              y: start.y + dy / factor,
+            });
           }}
           onPointerUp={(e) => {
-            if (e.target === e.currentTarget && !drag.current?.moved)
-              location.hash = '#/graph';
+            if (e.target === e.currentTarget && !drag.current?.moved) location.hash = clear;
           }}
           onPointerCancel={() => (drag.current = null)}
         >
           <g
-            transform={`translate(${450 + view.x} ${300 + view.y}) scale(${view.z}) translate(-450 -300)`}
+            data-graph-camera=""
+            transform={transform(view)}
+            style={{'--inverse': 1 / view.z} as React.CSSProperties}
           >
-            {lines.map(({a, b, edge}, i) => {
-              const highlight = active === a.node.id || active === b.node.id;
+            {lines.map(({a, b, edge}) => {
+              const inTrace = (trace?.edgeSteps.get(edge) ?? Infinity) <= step;
+              const highlight = trace
+                ? inTrace
+                : active === a.node.id || active === b.node.id;
               return (
                 <line
-                  key={i}
+                  key={JSON.stringify([edge.source, edge.target, edge.type])}
+                  data-traced={inTrace}
                   x1={a.x}
                   x2={b.x}
                   y1={a.y}
@@ -285,37 +517,44 @@ export function Graph() {
                 aria-label={node.label}
                 data-id={node.id}
                 aria-pressed={selected === node}
-                transform={`translate(${x} ${y}) scale(${1 / view.z})`}
+                transform={`translate(${x} ${y})`}
+                data-traced={traced(node.id)}
                 onPointerEnter={() => setHover(node.id)}
                 onPointerLeave={() => setHover('')}
-                onClick={() => {
-                  if (!drag.current?.moved) select(node);
+                onClick={(event) => {
+                  if (drag.current?.moved || event.detail > 1) return;
+                  firstClick.current = id === node.id ? '' : node.id;
+                  select(node);
                 }}
-                onDoubleClick={() =>
-                  (location.hash = change(route, {node: node.id, local: '1'}))
-                }
+                onDoubleClick={() => center(node, firstClick.current === node.id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') select(node);
                 }}
               >
                 <title>{node.label + ' · ' + display(kinds, node.kind)}</title>
-                <circle r="12" fill="transparent" />
-                <circle
-                  r={radius(node)}
-                  fill={color(node.kind)}
-                  opacity={emphasized(node) && (!search || matchIds.has(node.id)) ? 1 : 0.23}
-                  stroke={selected === node ? '#fff' : '#20212a'}
-                  strokeWidth={selected === node ? 2 : 1}
-                />
-                {labels.has(node.id) && (
-                  <text
-                    transform={`scale(${labelScale})`}
-                    y={radius(node) + 15}
-                    textAnchor="middle"
-                  >
-                    {label(node)}
-                  </text>
-                )}
+                <g className="node-shape">
+                  <circle r="12" fill="transparent" />
+                  <circle
+                    r={radius(node)}
+                    fill={color(node.kind)}
+                    opacity={
+                      emphasized(node) && (!search || matchIds.has(node.id)) ? 1 : 0.23
+                    }
+                    stroke={
+                      selected === node ? '#fff' : traced(node.id) ? '#b9abf4' : '#20212a'
+                    }
+                    strokeWidth={selected === node || traced(node.id) ? 2 : 1}
+                  />
+                  {labels.has(node.id) && (
+                    <text
+                      transform={`scale(${labelScale})`}
+                      y={radius(node) + 15}
+                      textAnchor="middle"
+                    >
+                      {label(node)}
+                    </text>
+                  )}
+                </g>
               </g>
             ))}
           </g>
@@ -327,7 +566,7 @@ export function Graph() {
           <button aria-label="축소" onClick={() => zoom(1 / 1.3)}>
             <Minus />
           </button>
-          <button aria-label="화면 맞춤" onClick={() => setView(home)}>
+          <button aria-label="화면 맞춤" onClick={() => setView({...fit(), fly: true})}>
             <Scan />
           </button>
         </div>
@@ -341,6 +580,58 @@ export function Graph() {
             </span>
           ))}
         </div>
+        {trace && (
+          <section data-trace="" aria-label="근거 기반 출처 추적">
+            <div className="trace-heading row wrap">
+              <button
+                data-action="trace"
+                title="출처 순서대로 다시 강조"
+                onClick={() => {
+                  setInstant(false);
+                  setReplay((n) => n + 1);
+                }}
+              >
+                <Focus />
+                Trace Provenance
+              </button>
+              <button
+                data-action="trace-now"
+                aria-pressed={!delay}
+                disabled={!motion.spatial}
+                onClick={() => {
+                  setInstant(!instant);
+                  setReplay((n) => n + 1);
+                }}
+              >
+                즉시 표시
+              </button>
+              {hiddenSteps && (
+                <a href={link('graph', '', {node: selected?.id})}>전체 경로 보기</a>
+              )}
+              {!trace.stages.some((s) => s.scope) && (
+                <small>입력 데이터 연결 기록 없음</small>
+              )}
+              <small>강조 순서 · 연결선은 기록된 관계만 표시</small>
+            </div>
+            <div className="trace-chain">
+              {trace.stages.map(({node, scope, step: index}) => (
+                <a
+                  key={node.id}
+                  className="trace-stage"
+                  data-active={index <= step}
+                  href={link('graph', '', {node: node.id})}
+                  title={node.label}
+                >
+                  <small>
+                    {display(kinds, node.kind)}
+                    {scope && ' · ' + (scope === 'run' ? '실행' : '실험') + ' 기준'}
+                  </small>
+                  <span>{node.label}</span>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
       {selected ? (
         <>
@@ -359,7 +650,7 @@ export function Graph() {
                 <ArrowUpRight />
               </a>
             )}
-            <a className="button" href="#/graph">
+            <a className="button" href={clear}>
               선택 해제
             </a>
           </div>

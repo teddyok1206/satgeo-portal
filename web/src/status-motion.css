@@ -1,0 +1,177 @@
+/* The status label comes from the monitor. Repeated motion only denotes active work. */
+.status[data-status] {
+  border-radius: 4px;
+}
+.status[data-status='failed'] {
+  color: var(--bad);
+}
+.status[data-status='stopping'] {
+  color: var(--caution);
+}
+.status[data-status='unknown'] i {
+  border: 1px solid currentColor;
+  background: transparent;
+}
+.status:is([data-status='starting'], [data-status='stopping']) i {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: 1.5px solid currentColor;
+  border-top-color: transparent;
+}
+html:is([data-motion='full'], [data-motion='subtle']):not([data-hidden='true'])
+  .status:is([data-status='starting'], [data-status='stopping'])
+  i {
+  animation: service-progress var(--period, var(--motion-cycle)) linear infinite;
+}
+.status[data-status='stopping'] i {
+  --period: var(--motion-stopping);
+}
+@keyframes service-progress {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.status[data-processing] .service-work {
+  padding-inline: 6px;
+  color: var(--soft);
+  background: var(--hover);
+  border-radius: 4px;
+  font-size: 11px;
+}
+[data-service] th a,
+.app-entry strong {
+  transition: color var(--motion-feedback) var(--ease-out);
+}
+[data-service]:has([data-status='unreachable']) th a:not(:hover),
+.app-entry:has([data-status='unreachable']) strong {
+  color: var(--dim);
+}
+
+/* Never interpolate an embedded app's pixels or keep a revoked frame alive. */
+dialog.app-window::backdrop {
+  transition: opacity var(--motion-medium) var(--ease-out);
+}
+@starting-style {
+  dialog.app-window::backdrop {
+    opacity: 0;
+  }
+}
+
+.storage-tabs [data-device] {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
+.storage-tabs [data-device]::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--dim);
+  border-radius: 50%;
+  transition:
+    background-color var(--motion-feedback) var(--ease-out),
+    border-color var(--motion-feedback) var(--ease-out);
+}
+.storage-tabs [data-connection='connected']::before {
+  background: var(--good);
+  border-color: var(--good);
+}
+.storage-tabs [data-connection='disconnected']::before {
+  background: var(--dim);
+}
+.storage-tabs [data-related] svg {
+  color: var(--accent);
+  width: 14px;
+  height: 14px;
+}
+.device,
+.device-head {
+  transition:
+    color var(--motion-feedback) var(--ease-out),
+    background-color var(--motion-feedback) var(--ease-out),
+    opacity var(--motion-normal) var(--ease-out);
+}
+.device:has([data-state='disconnected']):not(:hover, :focus-visible),
+.storage-tabs [data-connection='disconnected']:not([aria-current], :hover, :focus-visible),
+.device-head[data-connection='disconnected'] h2 {
+  color: var(--dim);
+}
+.device:has([data-state='disconnected']) .lucide,
+.device-head[data-connection='disconnected'] .status {
+  color: var(--dim);
+}
+.device:has([data-state='connected']) .row > svg {
+  color: var(--good);
+}
+@starting-style {
+  .device:has([data-state='connected']),
+  .device-head[data-connection='connected'] {
+    opacity: 0.55;
+  }
+}
+
+/* Only the visual bar interpolates. The meter and numerical labels update immediately. */
+@media (forced-colors: none) {
+  .capacity[data-fill] {
+    display: grid;
+  }
+  .capacity[data-fill] meter,
+  .capacity[data-fill]::before,
+  .capacity[data-fill]::after {
+    grid-area: 1 / 1;
+  }
+  .capacity[data-fill] meter {
+    opacity: 0;
+  }
+  .capacity[data-fill]::before,
+  .capacity[data-fill]::after {
+    content: '';
+    pointer-events: none;
+    height: 6px;
+    border-radius: 3px;
+    margin-top: 11px;
+    background: var(--border);
+  }
+  .capacity[data-fill]::after {
+    background: var(--accent);
+    transform: scaleX(var(--fill));
+    transform-origin: left;
+    transition: transform var(--motion-medium) var(--ease-out);
+  }
+}
+
+.tree summary,
+.tree .leaf {
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+.tree summary:focus-within,
+.tree .leaf:focus-within {
+  background: var(--raised);
+}
+.tree [data-availability='offline'] a:last-of-type,
+.storage-missing li {
+  color: var(--caution);
+}
+.storage-missing {
+  padding-inline-start: 18px;
+  border-inline-start: 2px solid var(--caution);
+}
+.storage-missing li {
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+/* Native disclosure remains functional without intrinsic-size interpolation. */
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  .tree details::details-content {
+    interpolate-size: allow-keywords;
+    height: 0;
+    overflow: clip;
+    transition:
+      height var(--motion-normal) var(--ease-out),
+      content-visibility var(--motion-normal) allow-discrete;
+  }
+  .tree details[open]::details-content {
+    height: auto;
+  }
+}

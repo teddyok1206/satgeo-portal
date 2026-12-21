@@ -209,6 +209,8 @@ def check_ui(browser: Browser, check: Callable[[Page], None]) -> bool:
         print(f"FAIL {check.__name__} · {type(exc).__name__} · L{line}")
         return False
     finally:
+        # Complete any guarded asset reads before disposing their request context.
+        context.unroute_all(behavior="wait")
         context.close()
     print(f"PASS {check.__name__}")
     return True

@@ -13,6 +13,7 @@ import {
   type ViewTab,
 } from './module-api.ts';
 import {change, type Experiment, type Run} from './model.ts';
+import {useMotion} from './motion/provider.tsx';
 import {Expandable, usePortal} from './ui.tsx';
 
 /** A module is loaded only when a visible and valid panel asks for it. */
@@ -58,6 +59,7 @@ function Body({
   dispatch,
   expanded,
 }: PanelProps & {expanded: boolean}) {
+  const {level, spatial, visible, duration, distance, feedback} = useMotion();
   const module = registry.get(panel.module);
   const Renderer = renderers.get(panel.module);
   if (panel.error) return <Failure message={panel.error} />;
@@ -83,6 +85,7 @@ function Body({
   return (
     <Suspense fallback={<p className="empty">패널을 준비하는 중…</p>}>
       <Renderer
+        motion={{level, spatial, visible, duration, distance, feedback}}
         inputs={inputs}
         config={{...manifest.defaults, ...panel.config}}
         state={groups.get(key) || initial}
@@ -103,6 +106,7 @@ function ViewPanel(props: PanelProps) {
   const body = (
     <section
       className="view-panel"
+      data-scientific=""
       data-panel={panel.id}
       data-module={panel.module}
       data-sync-group={panel.sync_group}

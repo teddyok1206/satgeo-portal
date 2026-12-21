@@ -34,7 +34,7 @@ export function Controls({
   state: State;
   requestOpen?: (generation: string) => void;
 }) {
-  const {retry, failed} = useMonitor();
+  const {retry, failed, check} = useMonitor();
   const management = state.management;
   const openOnDemand =
     requestOpen &&
@@ -49,7 +49,7 @@ export function Controls({
   const session = useRef('');
   const endpoint = '/api/control/' + encodeURIComponent(service.id);
   const refresh = useRef(retry);
-  refresh.current = retry;
+  refresh.current = service.managed_display ? () => check(service) : retry;
   function clear() {
     session.current = '';
     if (input.current) input.current.value = '';
@@ -93,6 +93,16 @@ export function Controls({
       input.current?.focus();
       return;
     }
+    if (
+      service.managed_display &&
+      !window.confirm(
+        service.title +
+          ' · ' +
+          {start: '시작', stop: '정상 종료', restart: '재시작'}[action] +
+          '을 승인하시겠습니까? 이 표시 화면만 영향을 받습니다.',
+      )
+    )
+      return;
     setPending(action);
     setMessage('');
     try {

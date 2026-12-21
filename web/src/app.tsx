@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {type CSSProperties, useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {
   Star,
@@ -81,7 +81,18 @@ import {
   type Changes,
 } from './workspace.tsx';
 import {useFilePage} from './file-page.ts';
+import {MotionProvider} from './motion/provider.tsx';
+import {
+  useIndicator,
+  useWorkspaceScroll,
+  useArrivals,
+  useListEntrance,
+} from './motion/hooks.ts';
 import './styles.css';
+import './motion.css';
+import './graph-motion.css';
+import './viewer-motion.css';
+import './status-motion.css';
 
 const pages: [string, string, LucideIcon][] = [
   ['overview', '연구 개요', LayoutDashboard],
@@ -121,6 +132,7 @@ function Explorer({
   favorites,
 }: {favorites: string[]; openSearch: () => void; recent: string[]} & Active) {
   const {catalog, route: view, checked} = usePortal();
+  const indicator = useIndicator(view.page);
   const [expanded, setExpanded] = useState('');
   return (
     <>
@@ -134,9 +146,17 @@ function Explorer({
         <Search />
         통합 검색<kbd>⌘ K</kbd>
       </button>
-      <nav className="nav" aria-label="주 메뉴">
+      <nav className="nav" ref={indicator} aria-label="주 메뉴">
         {pages.map(([id, name, Icon]) => (
-          <a href={link(id)} key={id} aria-current={view.page === id ? 'page' : undefined}>
+          <a
+            href={link(id)}
+            key={id}
+            aria-current={
+              (view.page === 'publications' ? 'outputs' : view.page) === id
+                ? 'page'
+                : undefined
+            }
+          >
             <Icon />
             {name}
             {id === 'compare' && checked.length > 0 && <small>{checked.length}</small>}
@@ -466,6 +486,7 @@ function SearchBox({close}: {close: () => void}) {
           : 0;
   hits.sort((a, b) => score(b) - score(a));
   const visible = hits.slice(0, 60);
+  const list = useListEntrance(q);
   useEffect(() => {
     document.getElementById('result-' + index)?.scrollIntoView({block: 'nearest'});
   }, [index]);
@@ -505,7 +526,7 @@ function SearchBox({close}: {close: () => void}) {
           <X />
         </button>
       </div>
-      <div className="hits">
+      <div className="hits" ref={list}>
         {visible.length ? (
           visible.map((h, i) => (
             <a
@@ -575,7 +596,13 @@ function Resize({side, set}: {side: string; set: (x: number) => void}) {
       role="separator"
       aria-orientation="vertical"
       title="드래그하여 너비 조절"
-      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.closest('aside')?.setAttribute('data-resizing', '');
+      }}
+      onLostPointerCapture={(e) =>
+        e.currentTarget.closest('aside')?.removeAttribute('data-resizing')
+      }
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId))
           set(Math.min(470, Math.max(200, left ? e.clientX : innerWidth - e.clientX)));
@@ -617,6 +644,29 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
   const view = hash ? route(hash) : overview;
   const {catalog, loading, error} = useSection(source, view, checked);
   const {exp, project} = current(view, catalog);
+  const arrivals = useArrivals(catalog.experiments);
+  const lastExperiment = recent.map(route).find((r) => r.page === 'experiments')?.id;
+  function updateQuery(next: string) {
+    history.replaceState(history.state, '', next);
+    setHash(next);
+  }
+  const section = [
+    view.page,
+    view.id,
+    view.query.get('run'),
+    view.query.get('tab'),
+    view.query.get('device'),
+    view.query.get('artifact'),
+  ];
+  if (view.page === 'experiments' && !view.id)
+    section.push(
+      view.query.get('q'),
+      view.query.get('project'),
+      view.query.get('series'),
+      view.query.get('status'),
+      view.query.get('p'),
+    );
+  useWorkspaceScroll(ref, JSON.stringify(section), Boolean(loading));
   const starred = favorites.some((h) => route(h).id === exp?.key);
   function favorite() {
     if (!exp) return;
@@ -678,15 +728,6 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
         return [hash, ...others].slice(0, 6);
       });
   }, [hash, exp, project, heading]);
-  useEffect(() => {
-    ref.current?.scrollTo({top: 0});
-  }, [
-    view.page,
-    view.id,
-    view.query.get('tab'),
-    view.query.get('device'),
-    view.query.get('artifact'),
-  ]);
   function toggleLeft() {
     if (innerWidth <= 800) setRight(false);
     setLeft(!left);
@@ -696,30 +737,38 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
     setRight(!right);
   }
   return (
-    <Context.Provider value={{catalog, route: view, checked, setChecked}}>
+    <Context.Provider
+      value={{
+        catalog,
+        route: view,
+        checked,
+        setChecked,
+        arrivals,
+        lastExperiment,
+        updateQuery,
+      }}
+    >
       <div className="shell" data-focused={focus}>
         <div className="body">
-          {left && !focus && (
-            <>
-              <div className="shade nav-shade" onClick={toggleLeft} />
-              <aside
-                className="left-pane"
-                style={{width: leftSize}}
-                onClick={(e) => {
-                  if (innerWidth <= 800 && (e.target as Element).closest('a')) setLeft(false);
-                }}
-              >
-                <Explorer
-                  project={project}
-                  exp={exp}
-                  openSearch={() => setSearch(true)}
-                  recent={recent}
-                  favorites={favorites}
-                />
-                <Resize side="left" set={setLeftSize} />
-              </aside>
-            </>
-          )}
+          {left && !focus && <div className="shade nav-shade" onClick={toggleLeft} />}
+          <aside
+            className="left-pane"
+            inert={!left || focus}
+            aria-hidden={!left || focus}
+            style={{'--pane-size': leftSize + 'px'} as CSSProperties}
+            onClick={(e) => {
+              if (innerWidth <= 800 && (e.target as Element).closest('a')) setLeft(false);
+            }}
+          >
+            <Explorer
+              project={project}
+              exp={exp}
+              openSearch={() => setSearch(true)}
+              recent={recent}
+              favorites={favorites}
+            />
+            <Resize side="left" set={setLeftSize} />
+          </aside>
           <div className="center">
             <header className="toolbar">
               <Tool icon={PanelLeft} title="탐색기 열기/닫기" action={toggleLeft} />
@@ -760,7 +809,11 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
               catalog={catalog}
             />
             <main ref={ref}>
-              <div className="workspace" key={view.page + '/' + view.id}>
+              <div
+                className="workspace"
+                key={view.page + '/' + view.id}
+                data-page={view.page}
+              >
                 {loading ? (
                   <Empty>상세 정보를 여는 중…</Empty>
                 ) : error ? (
@@ -774,31 +827,32 @@ function Shell({catalog: source, change}: {catalog: Catalog; change: Changes}) {
               </div>
             </main>
           </div>
-          {right && !focus && (
-            <>
-              <div className="shade props-shade" onClick={toggleRight} />
-              <aside className="right-pane" style={{width: rightSize}}>
-                <Resize side="right" set={setRightSize} />
-                <Details exp={exp} project={project} />
-              </aside>
-            </>
-          )}
+          {right && !focus && <div className="shade props-shade" onClick={toggleRight} />}
+          <aside
+            className="right-pane"
+            inert={!right || focus}
+            aria-hidden={!right || focus}
+            style={{'--pane-size': rightSize + 'px'} as CSSProperties}
+          >
+            <Resize side="right" set={setRightSize} />
+            <Details exp={exp} project={project} />
+          </aside>
         </div>
         <footer className="statusbar row">
           <ShieldCheck />
           <IndexNotice change={change} />
           {build ? (
-            <code>{build} · 읽기 전용</code>
+            <code>{build} · 연구 읽기 전용</code>
           ) : change.indexed?.enabled === false ? (
             '수동 색인'
           ) : (
             '연구 자료 읽기 전용'
           )}
+          {!build && <code>{monitor.data.build}</code>}
           <span className="clip">{exp?.path || project?.path || 'SATGEO / ' + heading}</span>
           <StatusLinks storage={catalog.storage} />
           <Database />
           색인 {date(catalog.indexed_at, true)}
-          {allowRefresh && <small>v0.2 RC1</small>}
         </footer>
         {search && <SearchBox close={() => setSearch(false)} />}
       </div>
@@ -816,4 +870,8 @@ function App() {
     </WorkspaceSource>
   );
 }
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <MotionProvider>
+    <App />
+  </MotionProvider>,
+);

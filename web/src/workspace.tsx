@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {useLayoutEffect, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Star, X} from 'lucide-react';
 import {
   link,
@@ -8,7 +8,37 @@ import {
   type Experiment,
   type Route,
 } from './model.ts';
-import {Empty} from './ui.tsx';
+import {useMotion} from './motion/provider.tsx';
+import {play, reordered} from './motion/transitions.ts';
+import {resizeTab, shiftTab} from './motion/presets.ts';
+import {times} from './motion/tokens.ts';
+
+/** Avoid flashing a busy indicator on fast local responses. Never delay real content. */
+function Opening() {
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPending(true), times.fast);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!pending) return null;
+  return (
+    <div className="opening" role="status">
+      <svg viewBox="0 0 88 64" fill="none" stroke="currentColor" aria-hidden="true">
+        <circle cx="44" cy="32" r="21" strokeWidth="2" />
+        <path d="M24 39 36 21 45 34 51 25 64 43" strokeWidth="2" strokeLinejoin="round" />
+        <path
+          className="orbit"
+          pathLength="1"
+          d="M28 25C-21 67 29 62 67 24Q95 0 65 10"
+          strokeWidth="1.4"
+        />
+        <circle cx="65" cy="10" r="2.2" fill="currentColor" />
+      </svg>
+      <strong>SATGEO</strong>
+      <span>연구 색인을 여는 중…</span>
+    </div>
+  );
+}
 
 type IndexState = {
   enabled: boolean;
@@ -137,7 +167,7 @@ export function WorkspaceSource({
         <button onClick={() => reload.current()}>다시 시도</button>
       </div>
     ) : (
-      <Empty>연구 색인을 여는 중…</Empty>
+      <Opening />
     );
   return children(catalog, {
     indexed,
@@ -271,26 +301,131 @@ export function TabsBar({
   }, [current, hash, setTabs]);
   const keys = new Set(catalog.experiments.map((e) => e.key));
   const valid = tabs.filter((h) => keys.has(route(h).id));
+  const motion = useMotion();
+  const strip = useRef<HTMLElement>(null);
+  const prior = useRef<Map<string, number>>(new Map());
+  const dragging = useRef<{id: string; over: string} | null>(null);
+  const closing = useRef(new Set<string>());
+  const signature = JSON.stringify(valid);
+  const opened = useRef(valid);
+  useLayoutEffect(() => {
+    opened.current = valid;
+  }, [signature]);
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (!row) {
+      prior.current = new Map(valid.map((h) => [route(h).id, 0]));
+      return;
+    }
+    const items = Array.from(row.querySelectorAll<HTMLElement>('[data-tab-id]'));
+    const previous = prior.current;
+    const positions = new Map(items.map((el) => [el.dataset.tabId!, el.offsetLeft]));
+    prior.current = positions;
+    const selected = row.querySelector<HTMLElement>('[data-selected=true]');
+    function reveal() {
+      if (
+        !row ||
+        !selected ||
+        !selected.isConnected ||
+        dragging.current ||
+        selected.dataset.selected !== 'true'
+      )
+        return;
+      const left = selected.offsetLeft;
+      const end = left + selected.offsetWidth + (row.lastElementChild?.clientWidth || 0);
+      if (left < row.scrollLeft) row.scrollLeft = left;
+      else if (end > row.scrollLeft + row.clientWidth) row.scrollLeft = end - row.clientWidth;
+    }
+    reveal();
+    for (const el of items) {
+      const id = el.dataset.tabId!;
+      const before = previous.get(id);
+      const delta = (before ?? el.offsetLeft) - el.offsetLeft;
+      if (closing.current.has(id)) continue;
+      if (before === undefined && id === current?.key)
+        play(el, resizeTab(el.offsetWidth, true), motion)?.finished.then(reveal, reveal);
+      else if (before && delta && previous.size === positions.size)
+        play(el, shiftTab(delta), motion);
+    }
+  }, [signature, current?.key, motion]);
+  function move(id: string, by: number) {
+    if (closing.current.size) return;
+    setTabs((old) => {
+      const from = old.findIndex((h) => route(h).id === id);
+      return reordered(old, from, from + by);
+    });
+  }
+  function close(tab: HTMLElement, id: string) {
+    if (closing.current.has(id)) return;
+    closing.current.add(id);
+    const animation = play(tab, resizeTab(tab.offsetWidth, false), motion);
+    const finish = () => {
+      closing.current.delete(id);
+      const remaining = opened.current.filter((h) => !closing.current.has(route(h).id));
+      opened.current = opened.current.filter((h) => route(h).id !== id);
+      const i = remaining.findIndex((h) => route(h).id === id);
+      setTabs((old) => old.filter((t) => route(t).id !== id));
+      const view = route(location.hash);
+      if (i >= 0 && view.page === 'experiments' && view.id === id)
+        location.hash = remaining[i + 1] || remaining[i - 1] || link('experiments');
+    };
+    if (animation) animation.finished.then(finish, finish);
+    else finish();
+  }
   if (!valid.length || !current) return null;
   return (
-    <nav className="open-tabs row" aria-label="열린 실험">
-      {valid.map((h, i) => {
+    <nav ref={strip} className="open-tabs row" aria-label="열린 실험">
+      {valid.map((h) => {
         const item = route(h),
           active = item.id === current.key;
         return (
-          <div className="row" key={h} data-selected={active}>
-            <a href={h} aria-current={active ? 'page' : undefined}>
+          <div
+            className="row"
+            key={item.id}
+            data-tab-id={item.id}
+            data-selected={active}
+            draggable
+            onDragStart={(event) => {
+              dragging.current = {id: item.id, over: item.id};
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', item.id);
+            }}
+            onDragOver={(event) => {
+              const drag = dragging.current;
+              if (!drag) return;
+              event.preventDefault();
+              if (drag.over === item.id || item.id === drag.id) return;
+              drag.over = item.id;
+              const ids = tabs.map((t) => route(t).id);
+              move(drag.id, ids.indexOf(item.id) - ids.indexOf(drag.id));
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              dragging.current = null;
+            }}
+            onDragEnd={() => {
+              dragging.current = null;
+            }}
+            onKeyDown={(e) => {
+              if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+                move(item.id, e.key === 'ArrowLeft' ? -1 : 1);
+              }
+            }}
+          >
+            <a
+              href={h}
+              draggable={false}
+              title={item.id + ' · ⌥ ← / → 순서 변경'}
+              aria-current={active ? 'page' : undefined}
+            >
               {item.id.split('/').at(-1)}
               {item.query.get('run') && ' · ' + item.query.get('run')}
             </a>
             <button
               className="quiet"
               aria-label={item.id + ' 닫기'}
-              onClick={() => {
-                setTabs((old) => old.filter((t) => t !== h));
-                if (active)
-                  location.hash = valid[i + 1] || valid[i - 1] || link('experiments');
-              }}
+              onClick={(e) => close(e.currentTarget.parentElement!, item.id)}
             >
               <X />
             </button>

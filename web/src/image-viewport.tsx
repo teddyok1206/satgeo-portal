@@ -1,6 +1,15 @@
-import {useEffect, useRef, useState} from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {Minus, Plus, RotateCcw} from 'lucide-react';
 import {
+  clampView,
   initial,
   zoomView,
   type ModuleInput,
@@ -33,13 +42,32 @@ export function ZoomControls({state: {viewport}, emit}: ModuleProps) {
       <button
         data-action="reset"
         aria-label="배율과 위치 초기화"
-        onClick={() => emit({type: 'viewport', value: initial.viewport})}
+        title="화면에 맞추기"
+        onClick={() => emit({type: 'viewport', value: initial.viewport, fit: true})}
       >
         <RotateCcw />
       </button>
     </div>
   );
 }
+
+/** Continue a direct gesture from the visible frame of an interrupted fit. */
+function displayedView(
+  image: HTMLImageElement | null,
+  target: Viewport,
+  fit?: boolean,
+): Viewport {
+  if (!fit || !image?.clientWidth || !image.clientHeight || !image.getAnimations().length) {
+    return target;
+  }
+  const matrix = new DOMMatrixReadOnly(getComputedStyle(image).transform);
+  return clampView({
+    zoom: matrix.a,
+    x: matrix.e / image.clientWidth,
+    y: matrix.f / image.clientHeight,
+  });
+}
+
 export function ImageViewport({input, props}: {input: ModuleInput; props: ModuleProps}) {
   const host = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
@@ -70,12 +98,13 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
     return () => abort.abort();
   }, [raster]);
   const {
-    state: {viewport},
+    state: {viewport, fit},
     emit,
     config,
     expanded,
   } = props;
   const {zoom, x, y} = viewport;
+  useLayoutEffect(() => setPointer(undefined), [viewport, expanded]);
   useEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -83,17 +112,18 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
       const img = image.current;
       if (!img?.clientWidth || !img.clientHeight) return;
       event.preventDefault();
+      const view = displayedView(img, viewport, fit);
       const rect = img.getBoundingClientRect();
-      const cx = (event.clientX - rect.left - rect.width / 2) / img.clientWidth + x;
-      const cy = (event.clientY - rect.top - rect.height / 2) / img.clientHeight + y;
+      const cx = (event.clientX - rect.left - rect.width / 2) / img.clientWidth + view.x;
+      const cy = (event.clientY - rect.top - rect.height / 2) / img.clientHeight + view.y;
       emit({
         type: 'viewport',
-        value: zoomView(viewport, Math.exp(-event.deltaY * 0.002), cx, cy),
+        value: zoomView(view, Math.exp(-event.deltaY * 0.002), cx, cy),
       });
     }
     node.addEventListener('wheel', wheel, {passive: false});
     return () => node.removeEventListener('wheel', wheel);
-  }, [emit, viewport, x, y]);
+  }, [emit, viewport, fit]);
   if (input.type !== 'artifact' || input.artifact.preview !== 'image')
     throw new Error('Expected image');
   const file = input.artifact;
@@ -104,14 +134,15 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
       </p>
     );
   return (
-    <figure className="module-image">
+    <figure className="module-image" data-scientific="">
       <figcaption>
-        <span>{file.title}</span>
+        <span title={file.title}>{file.title}</span>
         <small>{input.source}</small>
       </figcaption>
       <div
         className="image-surface"
         data-viewport={file.id}
+        data-fit={fit || undefined}
         data-zoom={zoom}
         data-pan-x={x}
         data-pan-y={y}
@@ -126,26 +157,35 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
           const dy = (event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0) * 0.1;
           if (dx || dy) {
             event.preventDefault();
-            emit({type: 'viewport', value: {zoom, x: x + dx, y: y + dy}});
+            const view = displayedView(image.current, viewport, fit);
+            emit({
+              type: 'viewport',
+              value: {zoom: view.zoom, x: view.x + dx, y: view.y + dy},
+            });
           }
         }}
         onDoubleClick={() =>
           emit({
             type: 'viewport',
             value: zoom === 1 ? zoomView(viewport, 2) : initial.viewport,
+            fit: zoom === 1 ? undefined : true,
           })
         }
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           setPointer(undefined);
-          drag.current = {px: e.clientX, py: e.clientY, view: viewport};
+          const view = displayedView(image.current, viewport, fit);
+          if (fit) emit({type: 'viewport', value: view});
+          drag.current = {px: e.clientX, py: e.clientY, view};
         }}
         onPointerLeave={() => setPointer(undefined)}
         onPointerMove={(e) => {
           const start = drag.current,
             img = image.current;
           if (size && img?.naturalWidth && !start) {
+            // Coordinates are meaningful only while this pixel stays under the cursor.
+            if (fit && img.getAnimations().length) return;
             const rect = img.getBoundingClientRect();
             const px = Math.floor(((e.clientX - rect.left) * size.width) / rect.width);
             const py = Math.floor(((e.clientY - rect.top) * size.height) / rect.height);
@@ -174,6 +214,7 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
         onLostPointerCapture={() => (drag.current = null)}
       >
         <img
+          key={file.id}
           ref={image}
           alt={file.title}
           draggable={false}
@@ -188,5 +229,78 @@ export function ImageViewport({input, props}: {input: ModuleInput; props: Module
         </small>
       )}
     </figure>
+  );
+}
+
+/** Resize both panes in one layout pass. The camera and artifact identity stay intact. */
+export function ComparisonPanes({
+  name,
+  children: [left, right],
+}: {
+  name: string;
+  children: [ReactNode, ReactNode];
+}) {
+  const id = useId();
+  const [ratio, setRatio] = useState(50);
+  function move(value: number) {
+    // A whole percentage would make the divider jump on wide displays.
+    setRatio(Math.round(Math.min(80, Math.max(20, value)) * 100) / 100);
+  }
+  return (
+    <div
+      className={'split resizable-pair ' + name}
+      data-scientific=""
+      style={{'--pane-a': ratio + 'fr', '--pane-b': 100 - ratio + 'fr'} as CSSProperties}
+    >
+      <div id={id}>{left}</div>
+      <div
+        className="comparison-divider"
+        role="separator"
+        tabIndex={0}
+        aria-label="왼쪽 그림 너비"
+        aria-orientation="vertical"
+        aria-controls={id}
+        aria-valuemin={20}
+        aria-valuemax={80}
+        aria-valuenow={ratio}
+        aria-valuetext={ratio + '%'}
+        title="끌거나 ← → 로 조절 · 더블클릭 또는 Enter로 균등 분할"
+        onKeyDown={(event) => {
+          switch (event.key) {
+            case 'ArrowLeft':
+              move(ratio - 2);
+              break;
+            case 'ArrowRight':
+              move(ratio + 2);
+              break;
+            case 'Home':
+              move(20);
+              break;
+            case 'End':
+              move(80);
+              break;
+            case 'Enter':
+              move(50);
+              break;
+            default:
+              return;
+          }
+          event.preventDefault();
+        }}
+        onDoubleClick={() => move(50)}
+        onPointerDown={(event) => {
+          if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          const divider = event.currentTarget;
+          if (!divider.hasPointerCapture(event.pointerId)) return;
+          const box = divider.parentElement!.getBoundingClientRect();
+          const width = divider.offsetWidth;
+          if (box.width > width)
+            move((100 * (event.clientX - box.left - width / 2)) / (box.width - width));
+        }}
+      />
+      <div>{right}</div>
+    </div>
   );
 }

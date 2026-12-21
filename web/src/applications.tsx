@@ -1,4 +1,7 @@
-import {Fragment, useEffect, useState} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {MotionSettings, useMotion} from './motion/provider.tsx';
+import {entrance} from './motion/presets.ts';
+import {play} from './motion/transitions.ts';
 import {Controls} from './control.tsx';
 import {ArchivePanel} from './archive-panel.tsx';
 import {NewTab, LaunchWarning, useWebAccess} from './web-access.tsx';
@@ -48,14 +51,45 @@ function numeric(value: number | undefined, unit: string) {
 }
 function Badge({state}: {state: State}) {
   const value = status(state);
+  const processing = value === 'running' && (state.jobs ?? 0) > 0;
+  const motion = useMotion();
+  const badge = useRef<HTMLSpanElement>(null);
+  const previous = useRef(value);
+  // A fresh observation of the same state must never replay the emphasis.
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = value;
+    if (value === before || !badge.current) return;
+    const outage = ['unreachable', 'failed', 'degraded'];
+    const recovered = value === 'running' && outage.includes(before);
+    if (!recovered && !outage.includes(value)) return;
+    const effect = play(
+      badge.current,
+      {
+        token: recovered ? 'medium' : 'extended',
+        frames: [
+          {backgroundColor: 'color-mix(in srgb, currentColor 18%, transparent)'},
+          {backgroundColor: 'transparent'},
+        ],
+      },
+      motion,
+    );
+    return () => effect?.cancel();
+  }, [value, motion]);
   return (
-    <span className="status" data-status={value}>
-      <i />
+    <span
+      ref={badge}
+      className="status"
+      data-status={value}
+      data-processing={processing || undefined}
+    >
+      <i aria-hidden="true" />
       {state.stale
         ? '확인 만료'
         : state.process_only && state.verified
           ? '프로세스 확인 · 기능 미확인'
           : serviceLabels[value]}
+      {processing && <span className="service-work">작업 {state.jobs}</span>}
     </span>
   );
 }
@@ -177,7 +211,13 @@ function VerifyButton({service}: {service: Service}) {
         <RefreshCw />
         {pending ? '확인 중' : blocked ? '조회 보류' : '개별 확인'}
       </button>
-      <small>제어 불가</small>
+      <small>
+        {service.managed_display
+          ? state.management?.actions?.length
+            ? '인증 후 제어'
+            : '표시 서버 · 잠김'
+          : '제어 불가'}
+      </small>
       <small className="check-feedback" role="status">
         {pending
           ? ''
@@ -318,6 +358,9 @@ function EmbeddedApp({
     };
   }, [open, displayId, service?.interval, check]);
   const verifying = !!service?.observation && checking.has(service.id);
+  const launcher = useRef<HTMLButtonElement>(null);
+  const tools = useRef<HTMLDivElement>(null);
+  const motion = useMotion();
   async function show(refresh = false) {
     if (await access.verify(true)) {
       if (refresh) setRevision((v) => v + 1);
@@ -329,6 +372,19 @@ function EmbeddedApp({
   }
   const url = verifiedUrl(service, state);
   const allowed = url && service?.capabilities.includes('embed') && state.embed === 'allowed';
+  // Only the shell controls move. Closing or losing authorization removes the frame immediately.
+  const presentation = allowed && open ? (expanded ? 'maximized' : 'inline') : 'closed';
+  const lastPresentation = useRef(presentation);
+  useEffect(() => {
+    if (lastPresentation.current === presentation) return;
+    lastPresentation.current = presentation;
+    if (!allowed) return;
+    const target = presentation === 'closed' ? launcher.current : tools.current;
+    if (!target) return;
+    if (presentation === 'closed') target.focus({preventScroll: true});
+    const effect = play(target, entrance(motion, presentation === 'closed'), motion);
+    return () => effect?.cancel();
+  }, [presentation, allowed, motion]);
   useEffect(() => {
     if (allowed && canOpenRequested(request, state)) {
       consume();
@@ -342,7 +398,9 @@ function EmbeddedApp({
         <Badge state={state} />
         <button
           className="accent"
+          ref={launcher}
           data-action="open-app"
+          aria-expanded={presentation !== 'closed'}
           disabled={!allowed || open || access.busy || verifying}
           onClick={() => show()}
         >
@@ -385,7 +443,7 @@ function EmbeddedApp({
           cls="app-window"
         >
           {expanded && <LaunchWarning service={service} />}
-          <div className="row wrap frame-tools">
+          <div ref={tools} className="row wrap frame-tools">
             <strong>{app.title}</strong>
             <Badge state={state} />
             <button
@@ -498,7 +556,7 @@ function ApplicationDetail({app}: {app: Application}) {
           {...{app, service, state}}
         />
       )}
-      {service && !data.observation && (
+      {service && (!data.observation || service.managed_display) && (
         <Controls
           key={service.id}
           service={service}
@@ -689,6 +747,10 @@ function ServiceDetail({service}: {service: Service}) {
   const {catalog} = usePortal();
   const state = stateFor(data, service.id);
   const app = data.applications.find((a) => a.id === service.application_id);
+  const {check} = useMonitor();
+  useEffect(() => {
+    if (service.observation && service.observation !== 'blocked') check(service);
+  }, [service.id, check]);
   const errors = [...new Set([state.error, ...state.errors].filter(Boolean))];
   const url = verifiedUrl(service, state);
   return (
@@ -710,7 +772,7 @@ function ServiceDetail({service}: {service: Service}) {
         <small>마지막 확인 {stamp(state.checked_at)}</small>
       </div>
       <p>{service.description}</p>
-      {service.observation ? (
+      {service.observation && !service.managed_display ? (
         <p className="observation-note">
           {observationLabels[service.observation]} · 제어 및 로그 조회 불가
         </p>
@@ -735,6 +797,7 @@ function ServiceDetail({service}: {service: Service}) {
         rows={[
           ['신원 확인', state.verified ? '확인됨' : '확인 안 됨'],
           ['프로세스 ID', state.pid ?? missing],
+          ['마지막 정상 응답', stamp(state.last_healthy)],
           ['수집기 PID', state.child_pid],
           [
             '시작 시각',
@@ -794,7 +857,7 @@ function ServiceDetail({service}: {service: Service}) {
           ['제한 시간', service.timeout + '초'],
           [
             '권한',
-            service.observation
+            service.observation && !service.managed_display
               ? '제어 불가'
               : state.management && !state.management.blocked
                 ? '조회 및 승인된 제어'
@@ -841,7 +904,7 @@ export function Services() {
     return (
       <>
         {failed && <Unavailable />}
-        <ServiceDetail service={service} />
+        <ServiceDetail key={service.id} service={service} />
       </>
     );
   return (
@@ -849,7 +912,11 @@ export function Services() {
       <Head actions={<Retry />}>서비스</Head>
       {data.observation && (
         <aside className="observation-note">
-          <strong>관측 전용 · 제어 불가</strong>
+          <strong>
+            {data.services.some((s) => s.managed_display)
+              ? '운영 서비스는 관측 전용 · 전용 표시 서버만 개별 인증 후 제어'
+              : '관측 전용 · 제어 불가'}
+          </strong>
           <p>
             목록은 저장된 상태만 읽습니다. 개별 확인으로 선택한 서비스만 조회합니다. 프로세스
             실행 여부와 웹 응답은 구분하며 작업 수 미확인은 0건을 뜻하지 않습니다.
@@ -911,10 +978,11 @@ export function Settings() {
   return (
     <>
       <Head>설정</Head>
+      <MotionSettings />
       <Section>서비스 조회</Section>
       {data.observation && (
         <p className="observation-note">
-          관측 전용 · {data.observation.build} · 아래 주기는 포털에 저장된 목록에만
+          연구 읽기 전용 · {data.observation.build} · 아래 주기는 포털에 저장된 목록에만
           적용됩니다.
         </p>
       )}

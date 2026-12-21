@@ -48,8 +48,16 @@ import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
 
 function ResearchList({list}: {list: Experiment[]}) {
-  const {route} = usePortal();
-  const [page, setPage] = useState(0);
+  const {route, arrivals, lastExperiment} = usePortal();
+  const [localPage, setLocalPage] = useState(0);
+  const fullList = route.page === 'experiments' && !route.id;
+  const page = fullList
+    ? Math.max(0, Number.parseInt(route.query.get('p') || '0', 10) || 0)
+    : localPage;
+  function setPage(value: number) {
+    if (fullList) location.hash = change(route, {p: value ? String(value) : undefined});
+    else setLocalPage(value);
+  }
   const limit = 50;
   const current = Math.min(page, Math.max(0, Math.ceil(list.length / limit) - 1));
   if (!list.length) return <Empty>일치하는 실험이 없습니다.</Empty>;
@@ -72,7 +80,12 @@ function ResearchList({list}: {list: Experiment[]}) {
               const href = link('experiments', e.key);
               const total = e.artifact_count ?? files(e).length;
               return (
-                <tr key={e.key}>
+                <tr
+                  key={e.key}
+                  data-experiment={e.key}
+                  data-arrival={arrivals?.has(e.key) || undefined}
+                  data-recent={e.key === lastExperiment || undefined}
+                >
                   <td>
                     <ComparePick item={{key: e.key, run: selectRun(e)?.run_id}} compact />
                   </td>
@@ -274,8 +287,8 @@ export function ProjectPage({project}: {project?: Project}) {
   );
 }
 export function Experiments() {
-  const {catalog, route} = usePortal();
-  const [q, setQuery] = useState(route.query.get('q') || '');
+  const {catalog, route, updateQuery} = usePortal();
+  const q = route.query.get('q') || '';
   const project = route.query.get('project') || '',
     series = route.query.get('series') || '',
     status = route.query.get('status') || '';
@@ -314,7 +327,9 @@ export function Experiments() {
             type="search"
             placeholder="실험 ID, 제목, 데이터셋 검색"
             value={q}
-            onChange={(ev) => setQuery(ev.target.value)}
+            onChange={(ev) =>
+              updateQuery?.(change(route, {q: ev.target.value, p: undefined}))
+            }
           />
         </label>
         <Select
@@ -322,14 +337,16 @@ export function Experiments() {
           empty="모든 프로젝트"
           options={catalog.projects.map((p) => [p.id, p.title])}
           value={project}
-          select={(id) => (location.hash = change(route, {project: id, series: undefined}))}
+          select={(id) =>
+            (location.hash = change(route, {project: id, series: undefined, p: undefined}))
+          }
         />
         <Select
           title="시리즈"
           empty="모든 시리즈"
           options={[...new Set(available.map((e) => e.series_id))].map((s) => [s, s])}
           value={series}
-          select={(id) => (location.hash = change(route, {series: id}))}
+          select={(id) => (location.hash = change(route, {series: id, p: undefined}))}
         />
         <Select
           title="상태"
@@ -339,14 +356,14 @@ export function Experiments() {
             display(statuses, s),
           ])}
           value={status}
-          select={(id) => (location.hash = change(route, {status: id}))}
+          select={(id) => (location.hash = change(route, {status: id, p: undefined}))}
         />
       </div>
       <Basket />
       <Section>
         실험 목록 <small>{list.length}</small>
       </Section>
-      <ResearchList list={list} key={q + location.hash} />
+      <ResearchList list={list} key={route.query.toString()} />
     </>
   );
 }
@@ -458,6 +475,19 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           ...extensions,
         ]}
       />
+      {e.reservation_status === 'unverified' && (
+        <p role="alert" className="observation-note">
+          예약 이력 미확인 · 읽기 전용 · 발번과 확정 인용이 차단됩니다.
+        </p>
+      )}
+      {e.snapshot_note && (
+        <aside className="observation-note">
+          {e.snapshot_note}{' '}
+          {e.source_application && (
+            <a href={link('simulations', e.source_application)}>시뮬레이션에서 보기</a>
+          )}
+        </aside>
+      )}
       <RevisionNotice key={run?.run_id || ''} revision={revision} />
       {view && custom && (
         <VisualTab

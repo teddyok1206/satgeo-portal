@@ -86,7 +86,21 @@ export function Publications({
             <div className="evidence" key={s.source_node || i}>
               <div className="row wrap">
                 {(s.figure || s.table) && <strong>{s.figure || s.table}</strong>}
-                {s.source_node && <GraphLink id={s.source_node} />}
+                {s.source_node &&
+                  ((s.figure || s.table) &&
+                  s.file_id &&
+                  !s.missing &&
+                  s.verification !== 'mismatch' ? (
+                    <a
+                      className="button"
+                      data-action="trace-source"
+                      href={link('graph', '', {node: s.source_node})}
+                    >
+                      출처 추적
+                    </a>
+                  ) : (
+                    <GraphLink id={s.source_node} />
+                  ))}
                 {s.artifact_id && (
                   <small>
                     {s.verification === 'verified'

@@ -40,6 +40,9 @@ export type Result = {
 };
 export type Run = Result & {run_id: string};
 export type Experiment = Result & {
+  reservation_status?: string;
+  snapshot_note?: string;
+  source_application?: string;
   key: string;
   project_id: string;
   series_id: string;

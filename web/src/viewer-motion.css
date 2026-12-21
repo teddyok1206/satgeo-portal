@@ -1,0 +1,90 @@
+/* Direct camera gestures and scientific content never inherit UI easing. */
+.image-surface img,
+.lightbox .zoom img,
+button.figure[data-scientific],
+button.figure[data-scientific] img,
+.split.resizable-pair {
+  animation: none;
+  transition: none;
+}
+
+button.figure[data-scientific],
+button.figure[data-scientific]:hover:not(:disabled) {
+  background: #efeff3;
+}
+
+.lightbox .zoom {
+  --zoom-height: 82vh;
+  height: var(--zoom-height);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.lightbox .zoom img {
+  transform-origin: 0 0;
+}
+
+html:is([data-motion='full'], [data-motion='subtle']):not([data-hidden='true'])
+  .image-surface[data-fit='true']
+  img {
+  transition: transform var(--motion-fit) var(--ease-out);
+}
+
+/* The native top layer and the data stay fixed. Only the toolbar enters. */
+dialog.expanded-panel:modal .view-panel > header,
+dialog.lightbox:modal > div > .row {
+  animation: viewer-toolbar var(--motion-medium) var(--ease-out);
+}
+
+@keyframes viewer-toolbar {
+  from {
+    translate: 0 calc(-1 * var(--travel-page));
+    opacity: 0.65;
+  }
+}
+
+.split.resizable-pair {
+  grid-template-columns: minmax(0, var(--pane-a)) 18px minmax(0, var(--pane-b));
+  column-gap: 0;
+}
+
+.comparison-divider {
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+  cursor: col-resize;
+}
+
+.comparison-divider::before {
+  content: '';
+  height: 44px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--dim);
+  transition: background-color var(--motion-feedback) var(--ease-out);
+}
+
+.comparison-divider:is(:hover, :focus-visible, :active)::before {
+  background: var(--accent);
+}
+
+.module-image figcaption span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.view-panel:has(.module-comparison) {
+  container-type: inline-size;
+}
+
+@container (max-width:520px) {
+  .split.resizable-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .comparison-divider {
+    display: none;
+  }
+}

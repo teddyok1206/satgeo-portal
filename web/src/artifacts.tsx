@@ -1,4 +1,6 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useMotion} from './motion/provider.tsx';
+import {play} from './motion/transitions.ts';
 import {
   ChevronLeft,
   ChevronRight,
@@ -15,47 +17,110 @@ import {Empty, Facts, Glyph, Modal, usePortal} from './ui.tsx';
 const api = (id: string) => '/api/artifacts/' + encodeURIComponent(id);
 export function Figure({file, zoom = true}: {file: Artifact; zoom?: boolean}) {
   const [failed, setFailed] = useState(false);
-  const [scale, setScale] = useState(0);
+  const [open, setOpen] = useState(false);
   if (failed) return <Empty>그림을 열 수 없습니다. 결과와 색인을 다시 확인하세요.</Empty>;
   const image = (
-    <img src={api(file.id)} alt={file.title} loading="lazy" onError={() => setFailed(true)} />
+    <img
+      key={file.id}
+      data-scientific=""
+      src={api(file.id)}
+      alt={file.title}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
   );
   if (!zoom) return image;
   return (
     <>
-      <button className="figure" onClick={() => setScale(100)} title="크게 보기">
+      <button
+        className="figure"
+        data-scientific=""
+        onClick={() => setOpen(true)}
+        title="크게 보기"
+      >
         {image}
         <Expand />
       </button>
-      {scale > 0 && (
-        <Modal title={file.title} close={() => setScale(0)} cls="lightbox">
-          <div className="row">
-            <span className="clip">{file.title}</span>
-            <button
-              aria-label="축소"
-              disabled={scale <= 25}
-              onClick={() => setScale(scale - 25)}
-            >
-              <ZoomOut />
-            </button>
-            <button onClick={() => setScale(100)}>{scale}%</button>
-            <button
-              aria-label="확대"
-              disabled={scale >= 400}
-              onClick={() => setScale(scale + 25)}
-            >
-              <ZoomIn />
-            </button>
-            <button aria-label="닫기" onClick={() => setScale(0)}>
-              <X />
-            </button>
-          </div>
-          <div className="zoom">
-            <img src={api(file.id)} alt={file.title} style={{width: scale + '%'}} />
-          </div>
-        </Modal>
-      )}
+      {open && <FigureDialog file={file} key={file.id} close={() => setOpen(false)} />}
     </>
+  );
+}
+
+function FigureDialog({file, close}: {file: Artifact; close: () => void}) {
+  const motion = useMotion();
+  const [scale, setScale] = useState(100);
+  const [aspect, setAspect] = useState<number>();
+  const image = useRef<HTMLImageElement>(null);
+  const beforeFit = useRef<DOMRect | null>(null);
+  const animation = useRef<Animation | undefined>(undefined);
+
+  function fit() {
+    if (scale === 100) return;
+    if (motion.spatial && image.current)
+      beforeFit.current = image.current.getBoundingClientRect();
+    setScale(100);
+  }
+
+  // Only an explicit fit may interpolate geometry, always on the same image.
+  useLayoutEffect(() => {
+    const first = beforeFit.current;
+    beforeFit.current = null;
+    const node = image.current;
+    if (!node || !first?.width || scale !== 100) return;
+    const last = node.getBoundingClientRect();
+    if (!last.width) return;
+    const transform = `translate(${first.left - last.left}px, ${first.top - last.top}px) scale(${first.width / last.width})`;
+    animation.current = play(
+      node,
+      {token: 'fit', frames: [{transform}, {transform: 'none'}]},
+      motion,
+    );
+    return () => animation.current?.cancel();
+  }, [motion, scale]);
+
+  return (
+    <Modal title={file.title} close={close} cls="lightbox">
+      <div className="row">
+        <span className="clip">{file.title}</span>
+        <button aria-label="축소" disabled={scale <= 25} onClick={() => setScale(scale - 25)}>
+          <ZoomOut />
+        </button>
+        <button aria-label="화면에 맞추기" title="화면에 맞추기" onClick={fit}>
+          {scale}%
+        </button>
+        <button
+          aria-label="확대"
+          disabled={scale >= 400}
+          onClick={() => setScale(scale + 25)}
+        >
+          <ZoomIn />
+        </button>
+        <button aria-label="닫기" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div
+        className="zoom"
+        data-scientific=""
+        onPointerDown={() => animation.current?.cancel()}
+        onWheel={() => animation.current?.cancel()}
+      >
+        <img
+          ref={image}
+          src={api(file.id)}
+          alt={file.title}
+          onLoad={({currentTarget: img}) => {
+            if (img.naturalHeight) setAspect(img.naturalWidth / img.naturalHeight);
+          }}
+          style={{
+            width: scale + '%',
+            maxWidth: aspect
+              ? `calc(var(--zoom-height) * ${(aspect * scale) / 100})`
+              : undefined,
+          }}
+        />
+      </div>
+    </Modal>
   );
 }
 function Grid({rows}: {rows: string[][]}) {
