@@ -18,6 +18,26 @@ VALIDATOR = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
 MAX_BYTES = 512 * 1024
 MAX_DEPTH = 32
 Record = dict[str, Any]
+# None marks an invalid declaration, () an explicitly missing file.
+References = dict[Path, tuple[int, ...] | None]
+
+
+IGNORED = {
+    "node_modules",
+    "venv",
+    "__pycache__",
+    "cache",
+    "tmp",
+    "temp",
+    "cloudstorage",
+    "mobile documents",
+    "volumes",
+}
+
+
+def visible(name: str) -> bool:
+    """Do not interpret tool folders, caches or temporary directories as studies."""
+    return not name.startswith(".") and name.casefold() not in IGNORED
 
 
 def _unique(items: list[tuple[str, Any]]) -> Record:
@@ -113,9 +133,20 @@ def check_schema(record: Record, *, run: bool) -> None:
                 raise ValueError(f"{name}의 {key} 날짜가 잘못됐습니다.") from exc
 
 
-def _read_result(folder: Path, *, run: bool, unavailable: list[str] | None) -> Record:
+def _read_result(
+    folder: Path,
+    *,
+    run: bool,
+    unavailable: list[str] | None,
+    proposed: tuple[Path, Record] | None,
+    references: References | None,
+) -> Record:
     """Validate the manifest before opening any declared file."""
-    record = read_record(folder, "run.yaml" if run else "experiment.yaml")
+    record = (
+        proposed[1].copy()
+        if proposed and proposed[0] == folder
+        else read_record(folder, "run.yaml" if run else "experiment.yaml")
+    )
     check_schema(record, run=run)
     expanded = record.copy()
     for key, field in (("config_file", "configuration"), ("metrics_file", "metrics")):
@@ -135,18 +166,35 @@ def _read_result(folder: Path, *, run: bool, unavailable: list[str] | None) -> R
             if identifier in artifact_ids:
                 raise ValueError("중복 artifact_id입니다.")
             artifact_ids.add(identifier)
-        if not safe.allowed(path) or Path(path).name.casefold() in {
-            "run.yaml",
-            "experiment.yaml",
-            "metrics.json",
-        }:
+        if (
+            not safe.allowed(path)
+            or any(not visible(part) for part in Path(path).parts[:-1])
+            or Path(path).name.casefold()
+            in {
+                "run.yaml",
+                "experiment.yaml",
+                "metrics.json",
+            }
+        ):
             raise ValueError("공개할 수 없는 결과 경로입니다.")
         if path.casefold() in seen:
             raise ValueError("같은 결과가 중복 등록됐습니다.")
         seen.add(path.casefold())
+        if references is not None:
+            references[folder / path] = None
         try:
-            size = safe.file_info(folder, path).st_size
+            info = safe.file_info(folder, path)
+            if references is not None:
+                references[folder / path] = (
+                    info.st_ino,
+                    info.st_size,
+                    info.st_mtime_ns,
+                    info.st_ctime_ns,
+                )
+            size = info.st_size
         except FileNotFoundError:
+            if references is not None:
+                references[folder / path] = ()
             if unavailable is None:
                 raise
             unavailable.append(path)
@@ -161,7 +209,14 @@ def _read_result(folder: Path, *, run: bool, unavailable: list[str] | None) -> R
     return record
 
 
-def _runs(folder: Path, experiment: Record, unavailable: list[str] | None) -> list[Record]:
+def _runs(
+    folder: Path,
+    experiment: Record,
+    unavailable: list[str] | None,
+    proposed: tuple[Path, Record] | None,
+    references: References | None,
+    invalid_runs: list[str] | None,
+) -> list[Record]:
     """Collect explicit run IDs without interpreting arbitrary output folders."""
     root = folder / "runs"
     try:
@@ -169,7 +224,7 @@ def _runs(folder: Path, experiment: Record, unavailable: list[str] | None) -> li
             names = []
             with os.scandir(fd) as entries:
                 for entry in entries:
-                    if entry.name.startswith("."):
+                    if not visible(entry.name):
                         continue
                     if entry.is_symlink():
                         raise ValueError("실행 폴더 링크는 허용하지 않습니다.")
@@ -178,26 +233,47 @@ def _runs(folder: Path, experiment: Record, unavailable: list[str] | None) -> li
             names.sort()
     except FileNotFoundError:
         return []
-    ids = set()
+    if len(set(name.casefold() for name in names)) != len(names):
+        raise ValueError("중복된 실행 ID입니다.")
     results = []
     for name in names:
-        run = _read_result(root / name, run=True, unavailable=unavailable)
-        if run["run_id"] != name or name.casefold() in ids:
-            raise ValueError("실행 ID가 중복되거나 폴더 이름과 다릅니다.")
-        for key in ("project_id", "series_id", "experiment_id"):
-            if key in run and run[key] != experiment[key]:
-                raise ValueError(f"실행의 {key}가 상위 실험과 다릅니다.")
-        ids.add(name.casefold())
-        results.append(run)
+        try:
+            run = _read_result(
+                root / name,
+                run=True,
+                unavailable=unavailable,
+                proposed=proposed,
+                references=references,
+            )
+            if run["run_id"] != name:
+                raise ValueError("실행 ID가 폴더 이름과 다릅니다.")
+            for key in ("project_id", "series_id", "experiment_id"):
+                if key in run and run[key] != experiment[key]:
+                    raise ValueError(f"실행의 {key}가 상위 실험과 다릅니다.")
+            results.append(run)
+        except (ValueError, OSError):
+            if invalid_runs is None:
+                raise
+            invalid_runs.append(name)
     return results
 
 
-def load_experiment(folder: Path, *, unavailable: list[str] | None = None) -> Record:
+def load_experiment(
+    folder: Path,
+    *,
+    unavailable: list[str] | None = None,
+    proposed: tuple[Path, Record] | None = None,
+    references: References | None = None,
+    invalid_runs: list[str] | None = None,
+) -> Record:
     """Load a portable experiment with its attached configuration and results.
 
     Args:
         folder: Directory containing experiment.yaml, with no symlink ancestors.
         unavailable: Optional index diagnostic sink. CLI validation remains strict.
+        proposed: Replacement declaration to validate without publishing it.
+        references: Optional declared file revisions for incremental discovery.
+        invalid_runs: Optional index diagnostic sink to isolate incomplete runs.
 
     Returns:
         Validated experiment data with a runs list. Artifact paths are relative
@@ -208,13 +284,15 @@ def load_experiment(folder: Path, *, unavailable: list[str] | None = None) -> Re
     """
     folder = folder.absolute()
     try:
-        data = _read_result(folder, run=False, unavailable=unavailable)
+        data = _read_result(
+            folder, run=False, unavailable=unavailable, proposed=proposed, references=references
+        )
         if folder.parent.name == "experiments" and folder.parent.parent.name != data["project_id"]:
             raise ValueError("경로의 프로젝트와 project_id가 다릅니다.")
         if data["experiment_id"] in data.get("parent_experiments", []):
             raise ValueError("자기 자신을 부모 실험으로 지정할 수 없습니다.")
-        data["runs"] = _runs(folder, data, unavailable)
-        if unavailable and data["status"] == "completed":
+        data["runs"] = _runs(folder, data, unavailable, proposed, references, invalid_runs)
+        if (unavailable or invalid_runs) and data["status"] == "completed":
             data["status"] = "partial"
         for result in [*data["runs"], data]:
             if result["status"] != "completed":
@@ -230,6 +308,7 @@ def load_experiment(folder: Path, *, unavailable: list[str] | None = None) -> Re
 
 def add_commands(subparsers: argparse._SubParsersAction) -> None:
     """Register offline producer commands only when the CLI is used."""
-    from app import producer
+    from app import producer, workflow
 
     producer.add_commands(subparsers)
+    workflow.add_commands(subparsers)

@@ -1,5 +1,6 @@
 """Rebuildable, read-only research catalog with atomic snapshot publication."""
 
+import contextlib
 import fcntl
 import hashlib
 import importlib.util
@@ -8,13 +9,14 @@ import logging
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Any
 
-from app import adapters, relations, safe, settings
+from app import adapters, lineage, locations, relations, safe, settings
 
 Record = dict[str, Any]
 PORTAL = settings.PORTAL
@@ -70,18 +72,20 @@ def _latest(exp: Record) -> float:
     return max(values, default=float("-inf"))
 
 
-def _collect(root: Path, adapter: ModuleType | None) -> Record:
+def _collect(
+    root: Path, adapter: ModuleType | None, memo: dict[str, adapters.Entry] | None
+) -> Record:
     """Collect valid entries and quarantine ambiguous IDs as a group."""
     stamp = datetime.now(timezone.utc).isoformat()
     issues: list[str] = []
     empty = settings.MODE == "empty" and root == settings.ROOT
-    projects = [] if empty else adapters.projects(root)
+    projects = [] if empty else adapters.projects(root, issues)
     experiments: list[Record] = []
     systems: dict[str, str] = {}
     if adapter is not None:
         projects, experiments, systems = adapter.collect(root, projects, issues)
     for project in projects:
-        experiments.extend(adapters.common(root, project, issues))
+        experiments.extend(adapters.common(root, project, issues, memo))
     counts = Counter(e["key"].casefold() for e in experiments)
     issues.extend(f"{k} · 중복 실험 ID {v}건 제외" for k, v in counts.items() if v > 1)
     experiments = [e for e in experiments if counts[e["key"].casefold()] == 1]
@@ -98,14 +102,15 @@ def _collect(root: Path, adapter: ModuleType | None) -> Record:
             continue
         for result in [experiment, *experiment["runs"]]:
             try:
-                resolved = views.resolve(
+                resolved = result.get("view") or views.resolve(
                     root,
                     project,
                     experiment,
                     None if result is experiment else result,
                     modules=modules,
                 )
-                json.dumps(resolved, allow_nan=False, ensure_ascii=False).encode("utf-8")
+                if "view" not in result:
+                    json.dumps(resolved, allow_nan=False, ensure_ascii=False).encode("utf-8")
                 result["view"] = resolved
                 if resolved["issues"] or any(
                     p.get("error") for t in resolved["tabs"] for p in t["panels"]
@@ -119,50 +124,69 @@ def _collect(root: Path, adapter: ModuleType | None) -> Record:
     storage = relations.storage(root, projects, experiments, systems, stamp, empty=empty)
     if adapter is not None:
         storage = adapter.storage(root, projects, storage)
+    locations.attach(root, storage, experiments, stamp, issues)
+    graph = relations.graph(projects, experiments, systems)
+    publications = lineage.attach(root, projects, experiments, graph, issues)
     return dict(
         indexed_at=stamp,
         projects=projects,
         experiments=experiments,
         issues=issues,
-        graph=relations.graph(projects, experiments, systems),
+        graph=graph,
+        publications=publications,
         storage=storage,
     )
 
 
-def build(root: Path) -> Record:
+def build(root: Path, *, memo: dict[str, adapters.Entry] | None = None) -> Record:
     """Load a private adapter only for its registered research root.
 
     An extension failure must not hide unrelated contract-native experiments.
     """
     if root != settings.ROOT or settings.MODE != "research" or settings.ADAPTER is None:
-        return _collect(root, None)
+        return _collect(root, None, memo)
     try:
-        catalog = _collect(root, _load_adapter(settings.ADAPTER))
+        catalog = _collect(root, _load_adapter(settings.ADAPTER), memo)
         json.dumps(catalog, ensure_ascii=False, allow_nan=False).encode()
         return catalog
     except Exception as exc:
         logging.warning("event=adapter_failed reason=%s", type(exc).__name__)
-        catalog = _collect(root, None)
+        catalog = _collect(root, None, memo)
         catalog["issues"].append("로컬 어댑터 확인 필요 · 공통 규격만 표시합니다.")
         return catalog
 
 
-def rebuild(root: Path = ROOT, cache: Path | None = None) -> Record:
-    """Serialize publishers and replace the disposable snapshot in one operation."""
-    if cache is None:
-        cache = CACHE if root == ROOT else cache_path(root, "isolated")
+@contextlib.contextmanager
+def writer(cache: Path) -> Iterator[None]:
+    """Serialize manual and automatic publishers across portal processes."""
     cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with safe.private_output(cache.parent / "index.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def publish(cache: Path, catalog: Record) -> None:
+    """Replace the disposable snapshot under the writer lock in one operation."""
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf8", dir=cache.parent, delete=False
+    ) as file:
+        try:
+            # Encode once in C. Iterating Python JSON chunks dominates large indexes.
+            file.write(
+                json.dumps(catalog, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            )
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(file.name, cache)
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def rebuild(root: Path = ROOT, cache: Path | None = None) -> Record:
+    """Recompute the entire index on an explicit operator request."""
+    if cache is None:
+        cache = CACHE if root == ROOT else cache_path(root, "isolated")
+    with writer(cache):
         catalog = build(root)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf8", dir=cache.parent, delete=False
-        ) as file:
-            try:
-                json.dump(catalog, file, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                file.flush()
-                os.fsync(file.fileno())
-                os.replace(file.name, cache)
-            finally:
-                Path(file.name).unlink(missing_ok=True)
+        publish(cache, catalog)
     return catalog

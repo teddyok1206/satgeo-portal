@@ -76,7 +76,7 @@ def _check_id(fd: int, path: Path, identifier: str, *, validating: bool = False)
     key = identifier.casefold()
     with os.scandir(fd) as entries:
         for entry in entries:
-            if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+            if not contract.visible(entry.name) or not entry.is_dir(follow_symlinks=False):
                 continue
             if validating and entry.name == path.name:
                 continue
@@ -121,19 +121,25 @@ def _create(path: Path, args: argparse.Namespace) -> None:
     run = args.operation == "init-run"
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,200}", path.name):
         raise ValueError("새 폴더명은 영문, 숫자, 하이픈과 밑줄을 사용하세요.")
-    if path.name.casefold() == "volumes":
+    if not contract.visible(path.name) or safe.redact(path.name) != path.name:
         raise ValueError("사용할 수 없는 폴더 이름입니다.")
     record: contract.Record = {"schema_version": "1.0"}
     if run:
         experiment = path.parent.parent
-        if path.parent.name != "runs" or experiment.parent.name != "experiments":
-            raise ValueError("실행 경로는 실험 폴더 아래 runs/<run_id>를 지정하세요.")
         if args.run_id is not None and args.run_id != path.name:
             raise ValueError("run_id와 대상 폴더명이 다릅니다.")
         data = contract.load_experiment(experiment)
+        if data["status"] == "archived":
+            raise ValueError("보관한 실험에는 실행을 추가할 수 없습니다.")
         record.update(experiment_id=data["experiment_id"], run_id=path.name)
     else:
-        if path.parent.name != "experiments" or path.parent.parent.name != args.project_id:
+        if (
+            path.parent.name != "experiments"
+            or path.parent.parent.name != args.project_id
+            or not contract.visible(args.project_id)
+            or safe.redact(args.project_id) != args.project_id
+            or safe.redact(args.series_id) != args.series_id
+        ):
             raise ValueError("대상은 <project_id>/experiments/<folder>여야 합니다.")
         record.update(
             project_id=args.project_id,
@@ -158,8 +164,19 @@ def _execute(args: argparse.Namespace) -> int:
     """Run a producer action without printing file contents on failure."""
     try:
         path = args.path.absolute()
+        if any(
+            part.casefold() in {"volumes", "cloudstorage", "mobile documents"}
+            for part in path.parts
+        ):
+            raise ValueError("로컬 연구 경로를 사용하세요.")
         if args.operation == "validate":
             _validate(path)
+        elif args.operation == "init-run":
+            if path.parent.name != "runs" or path.parent.parent.parent.name != "experiments":
+                raise ValueError("실행 경로는 실험 폴더 아래 runs/<run_id>를 지정하세요.")
+            with safe.directory(path.parent.parent) as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                _create(path, args)
         else:
             _create(path, args)
         return 0

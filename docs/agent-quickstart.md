@@ -1,11 +1,14 @@
-# 연구 프로젝트 공통 지침 초안
+# 연구 프로젝트 에이전트 시작 안내
 
-PORTAL_DIR은 포털 설치 디렉터리다. 프로젝트의 지침과 쓰기 권한을 확인하고, 신규 실험은 [SATGEO 공통 규격](experiment-contract.md)을 따른다. 기존 연구의 이름·경로·원장을 보존한다.
+프로젝트별 Codex 세션에서는 [공통 프롬프트](agent-prompt.md)를 그대로 사용하고 작업 범위·가설·완료 기준을 별도로 지정한다. 연구 폴더가 진실의 원천이다. 포털이 꺼져 있어도 생성과 검증이 가능하다.
 
-1. `"$PORTAL_DIR/portal" init-experiment PATH --project-id PROJECT --series-id SERIES --experiment-id ID --title TITLE`로 `projects/PROJECT/experiments/ID_설명`에 새 ID를 확보한다. 충돌 시 기존 폴더를 건드리지 않는다.
-2. 실행마다 `"$PORTAL_DIR/portal" init-run PATH/runs/r01`처럼 새 실행 ID를 쓴다. 재실행과 새 질문을 구분한다.
-3. 확인한 조건·코드·입력·지표·결과 경로만 기록한다. 비밀값과 원문 로그를 제외한다. 결과를 먼저 저장하고 검증한 뒤 상태를 마지막에 원자적으로 기록한다. 실패·중단·부분 완료도 보존한다.
-4. `"$PORTAL_DIR/portal" validate PATH`로 전체 실험을 검증한다. 서버 기동은 필요 없다. [예시와 갱신 절차](agent-integration.md)를 참조한다.
+1. 해당 프로젝트의 지침과 기록·ID·쓰기를 허용한 경로를 확인한다. 신규 프로젝트와 시리즈는 필요한 경우에만 [생성 예제](agent-examples.md)를 따른다.
+2. 기존 번호를 써야 한다면 `init-experiment`, 여러 세션이 다음 번호를 원한다면 `allocate-experiment`로 잠금 안에서 예약과 생성을 함께 처리한다. `next-id`는 조회다.
+3. 각 실행은 `init-run`으로 새 폴더를 만든다. `add-dataset`과 연구 코드로 실제 입력, 환경, 조건, 버전을 기록하고 `set-status`로 실행과 실험 상태를 따로 관리한다.
+4. 산출물을 먼저 저장하고 `add-artifact`와 `attach-files`로 참조를 남긴다. 신규 그림·표에는 안정적인 `artifact_id`를 붙인다. 표시 변경은 [View 설정](view-configuration.md)을 필요한 단계에만 작성한다.
+5. `validate`와 필요한 `validate-view`를 실행하고 연구별 검산 후 실행과 실험의 완료 상태를 마지막에 반영한다. 실패·중단된 기록은 남긴다.
+6. [자동 색인](discovery.md)과 실험 화면에서 반영 여부를 확인한다. 추후 논문이나 발표에서 사용할 때 프로젝트의 `publications.yaml`에 실험·실행·산출물 ID를 인용한다.
 
-5. 화면 변경은 필요한 단계의 [view.yaml](view-configuration.md)만 수정한다. 안정적인 artifact_id를 사용하고 validate-view와 inspect-view로 확인한다. 모듈은 등록 목록에서 선택한다.
-6. 별도 시스템·시뮬레이터는 [개인 등록부](service-integration.md)에 조회 전용으로 등록한다. 사용자 허가 없이 앱을 시작하거나 원본 저장소의 설정을 바꾸지 않는다.
+포털 전용 경로, 모듈 신뢰 등록부, 서비스 설정에는 연구 에이전트가 쓰지 않는다. 공유 시스템의 시작과 중지는 연구 기록의 권한 범위에 포함되지 않는다.
+
+[작업 절차](agent-workflow.md) · [파일 규격](experiment-contract.md) · [기존 방식과 고정 ID](agent-integration.md)

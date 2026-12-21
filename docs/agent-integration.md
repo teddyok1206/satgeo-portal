@@ -2,6 +2,8 @@
 
 해당 프로젝트의 지침, 원장, 기존 ID와 쓰기 권한을 먼저 확인한다. 기존 실험을 이동하거나 표준 이름으로 바꿀 필요는 없다. 신규 실험은 [공통 규격](experiment-contract.md)으로 기록한다. 포털 서버와 색인이 없어도 YAML과 결과 파일만으로 실험을 만들 수 있다.
 
+[신규 프로젝트와 번호 자동 배정](agent-examples.md) · [실험 작업 절차](agent-workflow.md) · [연구 담당자용 프롬프트](agent-prompt.md)
+
 ## 격리된 연습
 
 다음 예시는 임시 디렉터리에 가상 프로젝트를 만든다. 실행 중인 서버가 필요하지 않고 실제 연구 색인에 포함되지 않는다. macOS의 임시 경로 별칭을 피하기 위해 물리 경로를 사용한다.
@@ -35,7 +37,7 @@ experiment="$sandbox/demo/experiments/DEMO-001_sample-check"
 
 ## 포털 등록과 갱신
 
-실제 승인된 프로젝트에서만 `projects/<project_id>/experiments/<folder>/experiment.yaml` 경로를 사용한다. 준비된 실험은 `./portal reindex`가 자동으로 찾는다. 새로운 실행도 같은 방식으로 갱신한다. 포털 전용 DB에 직접 쓰거나 연구 코드에서 포털 서버를 호출할 필요가 없다. 검증하지 못한 실행은 해당 실험 단위로 격리될 수 있으므로 변경 후에는 ID, 결과와 진단 내용을 확인한다.
+실제 승인된 프로젝트에서만 `projects/<project_id>/experiments/<folder>/experiment.yaml` 경로를 사용한다. 실행 중인 서버는 [자동 색인](discovery.md)으로 실험과 새 실행을 편입한다. 자동 갱신을 해제한 경우 `./portal reindex`를 사용한다. 포털 전용 DB에 직접 쓰거나 연구 코드에서 포털 서버를 호출할 필요가 없다. 검증하지 못한 실행이나 실험은 격리될 수 있으므로 변경 후에는 ID, 결과와 진단 내용을 확인한다.
 
 서버가 꺼져 있어도 새 기록과 과거 결과는 그대로 남는다. 공통 규격에 없는 과거 자료는 [어댑터](project-adapters.md)가 해석한다. 기존 연구별 규칙을 변경하지 않는다.
 
