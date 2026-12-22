@@ -2112,14 +2112,15 @@ dialog.app-window {
   flex-direction: column;
 }
 .frame-tools {
-  padding: 10px 0;
+  padding: var(--space-2) 0;
+  scroll-margin-block-start: var(--space-1);
 }
 .frame-tools strong {
   margin-right: auto;
 }
 iframe[data-app-frame] {
   width: 100%;
-  height: 65vh;
+  height: max(340px, calc(100vh - 192px));
   border: var(--stroke);
   background: var(--canvas);
   display: block;
@@ -2127,13 +2128,22 @@ iframe[data-app-frame] {
   border-radius: var(--radius);
   flex: 1;
 }
-[data-status='running'],
-[data-status-link='running'] {
+iframe[data-app-frame]:focus {
+  outline: var(--ring);
+  outline-offset: 1px;
+}
+.app-launch[data-open='true'] {
+  display: none;
+}
+.app-window-inline {
+  overscroll-behavior: contain;
+}
+[data-status='running'] {
   color: var(--good);
 }
 [data-status='degraded'],
 [data-status='starting'],
-[data-status-link='attention'] {
+[data-status-link='attention'][data-active] {
   color: var(--caution);
 }
 [data-status='unreachable'] {
@@ -2164,15 +2174,28 @@ iframe[data-app-frame] {
   padding: 12px 10px;
   white-space: nowrap;
 }
+.services-table .meter-value {
+  text-align: right;
+}
+.unmeasured {
+  color: var(--dim);
+}
+.services-table td,
+.number {
+  font-variant-numeric: tabular-nums;
+}
+.services-table .number {
+  white-space: nowrap;
+}
 .services-table a {
   color: var(--text);
   display: block;
 }
 .services-table small {
   display: block;
-  font: 10px var(--mono);
+  font: var(--label-size)/1.5 var(--sans);
   color: var(--dim);
-  margin-top: 3px;
+  margin-top: 2px;
 }
 .trends {
   display: grid;
@@ -2207,6 +2230,31 @@ iframe[data-app-frame] {
 }
 .trend circle {
   fill: var(--accent);
+}
+.preferences {
+  max-width: 920px;
+}
+.preferences > small {
+  display: block;
+  margin-top: 8px;
+}
+.preferences .section-heading {
+  margin: var(--space-6) 0 var(--space-3);
+}
+.preferences p {
+  font-size: var(--control-size);
+  max-width: 80ch;
+}
+.registry-list {
+  margin-top: var(--space-4);
+  padding-block: var(--space-3);
+  border-block: var(--stroke);
+}
+.registry-list summary {
+  font-weight: 500;
+}
+.registry-list dl > div {
+  grid-template-columns: minmax(110px, 26%) minmax(0, 1fr);
 }
 .settings-link {
   border-bottom: 1px solid var(--line);

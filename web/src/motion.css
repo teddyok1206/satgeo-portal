@@ -42,10 +42,6 @@
   stroke-dasharray: 1;
   animation: draw-orbit var(--motion-extended) var(--ease-in-out) both;
 }
-.workspace :is(.page-heading h1, .detail-header h1),
-.workspace > .filters {
-  animation: enter-page var(--motion-normal) var(--ease-out);
-}
 .search-box[open] {
   animation: enter-page var(--motion-fast) var(--ease-out);
 }
