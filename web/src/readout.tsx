@@ -31,6 +31,19 @@ function createReadout() {
       return active ? instruments.get(active) : undefined;
     },
     write(key: symbol, info: Readout) {
+      // Panning without a change of scale should not invalidate the inspector.
+      const previous = instruments.get(key);
+      if (
+        previous &&
+        previous.title === info.title &&
+        previous.status.length === info.status.length &&
+        previous.values.length === info.values.length &&
+        previous.status.every((s, i) => s === info.status[i]) &&
+        previous.values.every(
+          ([label, v], i) => label === info.values[i][0] && v === info.values[i][1],
+        )
+      )
+        return;
       instruments.set(key, info);
       if (!active) active = key;
       if (active === key) notify();

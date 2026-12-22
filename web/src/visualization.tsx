@@ -16,6 +16,8 @@ import {
   resolveInputs,
   updateInteraction,
   type Events,
+  type Registration,
+  type ModuleProps,
   type Interaction,
   type Panel,
   type ResolvedView,
@@ -35,7 +37,43 @@ import {
 import {Expandable, usePortal} from './ui.tsx';
 
 /** A module is loaded only when a visible and valid panel asks for it. */
-const renderers = new Map([...registry].map(([id, item]) => [id, lazy(item.load)]));
+function panelLoader(load: Registration['load']) {
+  if (typeof window === 'undefined') return lazy(load);
+  type Loaded = Awaited<ReturnType<typeof load>>;
+  let cached: Loaded | undefined;
+  // Suspense throttles successive reveals, leaving metadata events on detached
+  // media. Mount validated browser panels when their local import is ready.
+  return function PanelContent(props: ModuleProps) {
+    const [ready, setReady] = useState(() => cached);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+      if (ready) return;
+      let active = true;
+      load().then(
+        (module) => {
+          cached = module;
+          if (active) setReady(module);
+        },
+        () => {
+          if (active) setFailed(true);
+        },
+      );
+      return () => {
+        active = false;
+      };
+    }, [ready]);
+    if (failed) return <Failure message="모듈을 불러오지 못했습니다. 보기를 다시 여세요." />;
+    return ready ? <ready.default {...props} /> : <Loading />;
+  };
+}
+function Loading() {
+  return (
+    <p role="status" className="empty">
+      패널을 준비하는 중…
+    </p>
+  );
+}
+const renderers = new Map([...registry].map(([id, item]) => [id, panelLoader(item.load)]));
 export const viewID = (tab: ViewTab) => 'view:' + tab.id;
 
 function Failure({message}: {message: string}) {
@@ -107,7 +145,7 @@ function Body({
     if (manifest.interactions.includes(event.type)) dispatch({key, event});
   }
   return (
-    <Suspense fallback={<p className="empty">패널을 준비하는 중…</p>}>
+    <Suspense fallback={<Loading />}>
       <Renderer
         memory={{scope, revision: JSON.stringify([revision, panel.id])}}
         motion={{level, spatial, visible, duration, distance, feedback}}
