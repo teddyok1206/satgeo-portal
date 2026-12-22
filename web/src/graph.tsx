@@ -172,6 +172,7 @@ export function Graph() {
   const [instant, setInstant] = useState(false);
   const [replay, setReplay] = useState(0);
   const [hover, setHover] = useState('');
+  const [legend, setLegend] = useState('');
   const [labelScale, setLabelScale] = useState(1);
   const drag = useRef<{x: number; y: number; px: number; py: number; moved: boolean} | null>(
     null,
@@ -250,6 +251,36 @@ export function Graph() {
     };
   }, [atlas, subset, focus, filter, project]);
   const {points, lines} = frame;
+  // A camera change transforms one SVG group. Edge identity and evidence stay fixed.
+  const connections = useMemo(
+    () =>
+      lines.map(({a, b, edge}) => {
+        const inTrace = (trace?.edgeSteps.get(edge) ?? Infinity) <= step;
+        const highlight = trace ? inTrace : active === a.node.id || active === b.node.id;
+        return (
+          <line
+            key={JSON.stringify([edge.source, edge.target, edge.type])}
+            data-traced={inTrace}
+            x1={a.x}
+            x2={b.x}
+            y1={a.y}
+            y2={b.y}
+            stroke={highlight ? 'var(--accent)' : 'var(--graph-edge)'}
+            opacity={highlight ? 0.95 : active ? 0.2 : 0.85}
+            strokeWidth={highlight ? 1.6 : 1}
+            vectorEffect="non-scaling-stroke"
+          >
+            <title>{display(relationLabels, edge.type) + ' · ' + edge.type}</title>
+          </line>
+        );
+      }),
+    [lines, trace, step, active],
+  );
+  const byKind = (kind: string) =>
+    change(route, {
+      kind: kind || undefined,
+      node: local ? id || undefined : undefined,
+    });
   const hiddenSteps =
     trace && trace.stages.some(({node}) => !points.some((p) => p.node.id === node.id));
   const fit = () => frameCamera(points, focus);
@@ -308,7 +339,15 @@ export function Graph() {
             ? 5
             : 4;
   const priority = (n: GraphNode) =>
-    n.id === active ? 10 : n.kind === 'project' ? 9 : n.kind === 'experiment' ? 5 : 1;
+    n.id === active
+      ? 10
+      : n.kind === legend
+        ? 9.5
+        : n.kind === 'project'
+          ? 9
+          : n.kind === 'experiment'
+            ? 5
+            : 1;
   const candidates = points.filter(
     (p) => emphasized(p.node) && (!search || matchIds.has(p.node.id)),
   );
@@ -450,12 +489,7 @@ export function Graph() {
           empty="모든 유형"
           value={filter}
           options={[...new Set(nodes.map((n) => n.kind))].map((k) => [k, display(kinds, k)])}
-          select={(value) =>
-            (location.hash = change(route, {
-              kind: value || undefined,
-              node: local ? id || undefined : undefined,
-            }))
-          }
+          select={(value) => (location.hash = byKind(value))}
         />
         <a
           className="button"
@@ -566,28 +600,7 @@ export function Graph() {
             transform={transform(view)}
             style={{'--inverse': 1 / view.z} as React.CSSProperties}
           >
-            {lines.map(({a, b, edge}) => {
-              const inTrace = (trace?.edgeSteps.get(edge) ?? Infinity) <= step;
-              const highlight = trace
-                ? inTrace
-                : active === a.node.id || active === b.node.id;
-              return (
-                <line
-                  key={JSON.stringify([edge.source, edge.target, edge.type])}
-                  data-traced={inTrace}
-                  x1={a.x}
-                  x2={b.x}
-                  y1={a.y}
-                  y2={b.y}
-                  stroke={highlight ? 'var(--accent)' : 'var(--graph-edge)'}
-                  opacity={highlight ? 0.95 : active ? 0.2 : 0.85}
-                  strokeWidth={highlight ? 1.6 : 1}
-                  vectorEffect="non-scaling-stroke"
-                >
-                  <title>{display(relationLabels, edge.type) + ' · ' + edge.type}</title>
-                </line>
-              );
-            })}
+            {connections}
             {points.map(({node, x, y}) => (
               <g
                 key={node.id}
@@ -596,6 +609,7 @@ export function Graph() {
                 tabIndex={labels.has(node.id) ? 0 : -1}
                 aria-label={node.label}
                 data-id={node.id}
+                data-match-kind={node.kind === legend || undefined}
                 aria-pressed={selected === node}
                 transform={`translate(${x} ${y})`}
                 data-traced={traced(node.id)}
@@ -657,17 +671,27 @@ export function Graph() {
             <Scan />
           </button>
         </div>
-        <div className="legend row" aria-label="그래프 범례" tabIndex={0}>
+        <nav className="legend row" aria-label="그래프 범례">
           <span title="그래프 배율">{Math.round(view.z * 100)}%</span>
           {[...new Set(points.map((p) => p.node.kind))].map((kind) => (
-            <span key={kind}>
-              <svg width="10" height="10">
+            <a
+              key={kind}
+              href={byKind(filter === kind ? '' : kind)}
+              aria-current={filter === kind ? 'true' : undefined}
+              title={filter === kind ? '유형 필터 해제' : display(kinds, kind) + '만 보기'}
+              onPointerEnter={() => setLegend(kind)}
+              onPointerLeave={() => setLegend('')}
+              onFocus={() => setLegend(kind)}
+              onBlur={() => setLegend('')}
+              onClick={() => setLegend('')}
+            >
+              <svg aria-hidden="true" width="10" height="10">
                 <circle cx="5" cy="5" r="4" fill={color(kind)} />
               </svg>
               {display(kinds, kind)}
-            </span>
+            </a>
           ))}
-        </div>
+        </nav>
         {trace && (
           <section data-trace="" aria-label="근거 기반 출처 추적">
             <div className="trace-heading row wrap">

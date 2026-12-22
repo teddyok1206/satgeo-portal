@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useState, Fragment} from 'react';
-import {Search, X, type LucideIcon} from 'lucide-react';
+import {Search, type LucideIcon} from 'lucide-react';
 import {destination} from './collection.tsx';
 import {display, fileLink, files, includesAll, kinds, link, route, target} from './model.ts';
 import {applicationPath} from './services.ts';
@@ -150,8 +150,13 @@ function Picker({
             }
           }}
         />
-        <button className="quiet" aria-label="검색 닫기" onClick={close}>
-          <X />
+        <button
+          className="quiet"
+          aria-label="검색 닫기"
+          title="검색 닫기 (Esc)"
+          onClick={close}
+        >
+          <kbd>Esc</kbd>
         </button>
       </div>
       {error && (

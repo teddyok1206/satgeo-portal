@@ -1522,16 +1522,29 @@ td small {
   overflow: auto hidden;
   white-space: nowrap;
   border-top: var(--stroke);
-  gap: 14px;
-  padding: 10px 14px;
+  gap: var(--space-3);
+  padding: 6px var(--space-4);
   color: var(--soft);
   font-size: var(--label-size);
 }
-.legend span {
+.legend :is(span, a) {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 4px;
+  min-height: 24px;
+  gap: var(--space-1);
+}
+.legend a[aria-current] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.node[data-match-kind] .node-shape circle:first-child {
+  stroke: var(--focus);
+  stroke-width: 1.5;
+}
+.node[data-match-kind] text {
+  fill: var(--bright);
+  font-weight: 600;
 }
 .node-heading h2 {
   margin-right: auto;
@@ -2119,6 +2132,11 @@ dialog.app-window {
 }
 .frame-tools strong {
   margin-right: auto;
+}
+.frame-tools .open-error {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
 }
 iframe[data-app-frame] {
   width: 100%;

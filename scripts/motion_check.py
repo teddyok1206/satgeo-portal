@@ -186,6 +186,14 @@ def graph(page: Page, root: Path) -> None:
     start = camera.get_attribute("transform")
     exp = page.locator('.graph [data-id="experiment:demo/DEMO-002"]')
     before = exp.get_attribute("transform")
+    legend = page.locator('.legend a[href*="kind=experiment"]').first
+    current = page.url
+    legend.focus()
+    expect(exp).to_have_attribute("data-match-kind", "true")
+    assert page.url == current
+    expect(chain).to_have_count(6)
+    legend.blur()
+    expect(exp).not_to_have_attribute("data-match-kind", "true")
     page.locator('select[aria-label="프로젝트"]').select_option("demo")
     expect(exp).to_have_attribute("transform", before)
     page.wait_for_timeout(520)
