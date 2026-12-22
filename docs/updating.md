@@ -25,6 +25,8 @@ git diff HEAD FETCH_HEAD -- CHANGELOG.md schemas environment web/package-lock.js
 ./start.sh
 ```
 
+GUI Pass 01부터 정상 종료를 기다린 실행기는 잠금을 유지한 채 종료한 포털과 정확히 일치하는 기록만 정리한다. 이전 버전에서 종료 후에도 설치가 차단되면 `./portal status`와 해당 포트의 소유자를 대조한다. 불명확한 기록을 지우거나 종료 검사를 우회하지 않는다. 기존 설치는 보존하고 [고정 기준선](baseline-gui-pass-01.md)을 별도 폴더에 복원한다.
+
 Python 환경 정의가 달라지면 자동 갱신을 중단한다. 전용 환경의 용도와 잠금 변경을 확인하고, 이 환경을 공유하는 다른 체크아웃도 중지한 상태에서 `./update.sh --apply --update-environment`를 명시한다. 새 버전도 기존 환경의 패키지를 불필요하게 삭제하지 않는다. `./scripts/environment.sh verify`로 잠금과 현재 빌드가 일치하는지 확인한다.
 
 업데이트는 다시 fetch한 시점의 `origin/main`으로만 fast-forward한다. 기존 개인 설정을 보존하고 웹을 재설치·빌드한다. 색인은 원본을 다시 읽어 재생성하고 진단한다. 포털, 수집기, 시뮬레이터를 자동으로 재기동하지 않는다. 오류가 나면 적용 시점에 따라 코드가 이미 새 커밋일 수 있다. 출력된 이전 커밋을 보관한다.
