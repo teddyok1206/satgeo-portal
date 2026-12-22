@@ -113,6 +113,31 @@ def test_lifecycle_does_not_signal_unrelated_pid(
     )
     assert service.process() is None
     assert service.control("stop") == 0
+    assert state.is_file()
+
+
+def test_portal_stop_retires_only_confirmed_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    import psutil
+
+    state = tmp_path / "service.json"
+    proc = Mock(spec=psutil.Process)
+    monkeypatch.setattr(service, "STATE", state)
+    monkeypatch.setattr(service, "_identity", lambda: (proc, b"original"))
+    state.write_bytes(b"original")
+    proc.wait.side_effect = psutil.TimeoutExpired(10)
+    assert service.control("stop") == 1
+    assert state.read_bytes() == b"original"
+    proc.wait.side_effect = lambda timeout: state.write_bytes(b"replacement")
+    assert service.control("stop") == 0
+    assert state.read_bytes() == b"replacement"
+    proc.wait.side_effect = None
+    state.write_bytes(b"original")
+    assert service.control("stop") == 0
+    assert not state.exists()
 
 
 def test_private_project_does_not_corrupt_index(tmp_path: Path) -> None:

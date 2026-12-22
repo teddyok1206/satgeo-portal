@@ -25,10 +25,11 @@ def command(token: str) -> list[str]:
     return [sys.executable, "-I", ENTRY, "_serve", token]
 
 
-def process() -> psutil.Process | None:
-    """Recognize only our exact command with matching creation time."""
+def _identity() -> tuple[psutil.Process, bytes] | None:
+    """Return the verified portal and the exact receipt used to identify it."""
     try:
-        data = json.loads(safe.read_bytes(STATE.parent, STATE.name, 4096))
+        receipt = safe.read_bytes(STATE.parent, STATE.name, 4096)
+        data = json.loads(receipt)
         proc = psutil.Process(data["pid"])
         if (
             monitor.process_birth(proc) == data["started"]
@@ -38,10 +39,16 @@ def process() -> psutil.Process | None:
             and proc.cwd() == str(index.PORTAL)
             and os.getsid(proc.pid) == proc.pid
         ):
-            return proc
+            return proc, receipt
     except (OSError, ValueError, TypeError, KeyError, psutil.Error):
         pass
     return None
+
+
+def process() -> psutil.Process | None:
+    """Recognize only our exact command with matching creation time."""
+    owner = _identity()
+    return owner[0] if owner else None
 
 
 def matches_profile() -> bool:
@@ -78,7 +85,7 @@ def serve(token: str) -> int:
             log_level="warning",
         )
     finally:
-        if process() is not None:
+        if (owner := process()) is not None and owner.pid == proc.pid:
             STATE.unlink(missing_ok=True)
     return 0
 
@@ -129,12 +136,13 @@ def control(action: str) -> int:
     STATE.parent.mkdir(exist_ok=True, mode=0o700)
     with safe.private_output(STATE.parent / "service.lock") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        proc = process()
-        if proc is None:
+        owner = _identity()
+        if owner is None:
             if action == "start":
                 return _start()
             print("PORTAL 중지 상태")
             return 0 if action == "stop" else 1
+        proc, receipt = owner
         if action == "start" and not matches_profile():
             print(
                 "실행 중인 포털의 프로필이 다릅니다. ./portal stop 후 시작하세요.", file=sys.stderr
@@ -144,9 +152,14 @@ def control(action: str) -> int:
             try:
                 proc.terminate()
                 proc.wait(timeout=10)
+                # Uvicorn may re-raise SIGTERM before serve() reaches its finally.
+                # Under service.lock, retire only the generation we just waited for.
+                with contextlib.suppress(FileNotFoundError):
+                    if safe.read_bytes(STATE.parent, STATE.name, 4096) == receipt:
+                        STATE.unlink(missing_ok=True)
             except psutil.NoSuchProcess:
                 pass
-            except psutil.Error:
+            except (OSError, ValueError, psutil.Error):
                 print("정상 중지를 확인할 수 없습니다.", file=sys.stderr)
                 return 1
             print("PORTAL 중지")

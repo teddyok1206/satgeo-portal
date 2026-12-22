@@ -109,6 +109,7 @@ def workflow(browser: Browser, directory: Path) -> None:
             state = manager.describe({"status": "stopped"})
             if state["management"]["owned"]:
                 manager.perform("stop", generation=state["management"]["generation"])
+            assert not (local / "service.json").exists(), "Stopped portal still blocks updates"
 
 
 def main() -> None:
