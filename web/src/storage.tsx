@@ -102,6 +102,8 @@ export function StoragePage() {
         }
       : undefined,
   );
+  if (!catalog.storage.length)
+    return <Empty>등록된 저장소가 없습니다. 저장소 등록 정보를 확인하세요.</Empty>;
   if (!device)
     return (
       <Empty>
@@ -156,7 +158,11 @@ export function StoragePage() {
           );
         })}
       </nav>
-      <div className="row wrap device-head" data-connection={device.status} key={device.id}>
+      <div
+        className="row wrap device-head"
+        data-connection={device.status}
+        key={'head:' + device.id}
+      >
         <h2>{device.title}</h2>
         {device.medium && <small>{device.medium}</small>}
         <Status value={device.status} />
@@ -164,7 +170,7 @@ export function StoragePage() {
       <p className="subtle" data-evidence={device.evidence}>
         {capacitySource(device)} · {device.source}
       </p>
-      <Capacity key={device.id + '-usage'} device={device} />
+      <Capacity key={'capacity:' + device.id} device={device} />
       <Facts
         rows={[
           [
@@ -204,7 +210,7 @@ export function StoragePage() {
         />
       </div>
       {roots.length ? (
-        <div className="tree" key={device.id + project + search}>
+        <div className="tree" key={'tree:' + JSON.stringify([device.id, project, search])}>
           {roots.map((node) => (
             <Branch key={node.path} node={node} open={!!(project || search)} root />
           ))}

@@ -406,7 +406,14 @@ function EmbeddedApp({
     if (!target) return;
     if (presentation === 'closed') target.focus();
     else if (presentation === 'inline') {
-      target.scrollIntoView({block: 'start'});
+      // Keep the global bar fixed when an inner frame opens or returns from a dialog.
+      const workspace = target.closest('main');
+      if (workspace) {
+        workspace.scrollBy({
+          top: target.getBoundingClientRect().top - workspace.getBoundingClientRect().top - 4,
+          behavior: 'instant',
+        });
+      }
       target
         .querySelector<HTMLElement>('[data-action=maximize]')
         ?.focus({preventScroll: true});

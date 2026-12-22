@@ -133,6 +133,8 @@ def services(page: Page, roster: dict[str, Any]) -> None:
     for action in ["maximize", "restore"]:
         page.locator(f"[data-action={action}]").click()
         assert frame.evaluate("el=>el===originalFrame && el.getAnimations().length===0")
+        expect(page.locator(".frame-tools [data-action=retry]")).to_be_visible()
+        assert page.locator(".shell").evaluate("s => !s.scrollLeft && !s.scrollTop")
     page.locator("[data-action=close-app]").click()
     expect(frame).to_have_count(0)
     expect(launch).to_be_focused()
@@ -218,6 +220,13 @@ def storage(page: Page) -> None:
             }""")
             assert len(set(heights)) >= 3 and (heights[-1] > heights[0]) == opening, heights
         expect(page.locator(".tree .leaf")).to_be_visible(visible=opening)
+    # Empty search and project produce the same suffix as the header's device ID.
+    page.goto(api.URL + "/#/storage")
+    for key in ("external", "internal", "external", "internal"):
+        page.locator(f".storage-tabs [data-device={key}]").click()
+        heading = page.locator(".device-head")
+        expect(heading).to_have_count(1)
+        expect(heading).to_contain_text(key.title())
     print(
         "PASS storage update, capacity animation, offline evidence, project filter and native disclosure"
     )

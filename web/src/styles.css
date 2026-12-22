@@ -310,12 +310,12 @@ select {
 [data-state='planned'] {
   color: var(--soft);
 }
-/* Three-pane shell */
+/* Keep focus restoration inside each pane instead of scrolling the shell. */
 .shell {
   height: 100%;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 .body {
   display: flex;
@@ -1609,6 +1609,8 @@ dialog::backdrop {
   gap: 12px;
 }
 .search-box input {
+  flex: 1;
+  min-width: 0;
   font-size: 16px;
 }
 .hits {
