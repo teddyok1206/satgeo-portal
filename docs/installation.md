@@ -50,10 +50,10 @@ cd satgeo-portal
 
 [환경 복원](../environment/README.md) · [업데이트와 복귀](updating.md) · [문제 해결](troubleshooting.md)
 
-## 개발 후보 검증
+## 고정 기준선 검증
 
 ```sh
-git clone --branch feature/v0.2-research-workflow "$REPOSITORY" portal-candidate
+git clone --branch baseline/gui-pass-01 "$REPOSITORY" portal-candidate
 cd portal-candidate
 ./setup.sh --use-existing --demo
 ./start.sh
