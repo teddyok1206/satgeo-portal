@@ -46,6 +46,7 @@ function Plane({
     <div>
       <div className="row wrap">
         <b className="stretch">{plane.label}</b>
+        <output className="number">{plane.values[probe] ?? '결측'}</output>
         <button onClick={save} aria-label={plane.label + ' PNG 저장'}>
           PNG
         </button>
@@ -71,7 +72,6 @@ function Plane({
           }}
         />
       </div>
-      <output>{plane.values[probe] ?? '결측'}</output>
     </div>
   );
 }
@@ -94,11 +94,6 @@ function Comparison({data, props}: {data: Data; props: ModuleProps}) {
           픽셀 [{probe % width}, {Math.floor(probe / width)}]
         </span>
       </div>
-      <div className="science-planes">
-        {planes.map((p) => (
-          <Plane key={p.id} {...{plane: p, width, height, min, max, probe, pick: setProbe}} />
-        ))}
-      </div>
       <input
         type="range"
         aria-label="공통 격자 픽셀"
@@ -108,6 +103,11 @@ function Comparison({data, props}: {data: Data; props: ModuleProps}) {
         onChange={(e) => setProbe(+e.target.value)}
       />
       <small>연보라 배경은 결측입니다. PNG에는 투명 픽셀로 저장합니다.</small>
+      <div className="science-planes">
+        {planes.map((p) => (
+          <Plane key={p.id} {...{plane: p, width, height, min, max, probe, pick: setProbe}} />
+        ))}
+      </div>
     </>
   );
 }

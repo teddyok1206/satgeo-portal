@@ -100,6 +100,9 @@ function Chart({data, props}: {data: Plot; props: ModuleProps}) {
           </button>
         ))}
       </div>
+      {new Set(visible.map((s) => s.color.toLowerCase())).size < visible.length && (
+        <small>같은 색의 계열이 있습니다. 범례에서 한 계열씩 선택해 확인하세요.</small>
+      )}
       {!values.length ? (
         <p className="hint">표시할 측정값이 없습니다.</p>
       ) : (

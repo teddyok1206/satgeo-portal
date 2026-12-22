@@ -73,12 +73,12 @@ function ProjectsList() {
     </div>
   );
 }
-function Gallery({list}: {list: FileRef[]}) {
+function Gallery({list, activeRun}: {list: FileRef[]; activeRun?: string}) {
   return (
     <div className="gallery">
       {list.map((ref) => (
         <a
-          href={fileLink(ref)}
+          href={fileLink(ref, activeRun)}
           key={ref.exp.key + ref.run + ref.file.id}
           title={ref.file.title}
         >
@@ -87,7 +87,7 @@ function Gallery({list}: {list: FileRef[]}) {
           </div>
           <strong className="clip">{ref.file.title}</strong>
           <div className="row">
-            <code>{ref.exp.experiment_id}</code>
+            <code>{activeRun ? ref.run || '공통' : ref.exp.experiment_id}</code>
             <small>{date(ref.file.modified)}</small>
           </div>
         </a>
@@ -512,16 +512,16 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
           )}
           {figures.length > 0 && (
             <>
-              <Section href={fileLink(figures[0])} label="그림 열기">
+              <Section href={fileLink(figures[0], run?.run_id)} label="그림 열기">
                 그림
               </Section>
-              <Gallery list={figures.slice(0, 4)} />
+              <Gallery list={figures.slice(0, 4)} activeRun={run?.run_id} />
             </>
           )}
           {reports.length > 0 && (
             <>
               <Section>보고서</Section>
-              <FileList list={reports} />
+              <FileList list={reports} activeRun={run?.run_id} />
             </>
           )}
           {[run, e].map(
@@ -641,11 +641,11 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
     </>
   );
 }
-function FileList({list}: {list: FileRef[]}) {
+function FileList({list, activeRun}: {list: FileRef[]; activeRun?: string}) {
   return (
     <div className="file-list">
       {list.map((r) => (
-        <a className="row" href={fileLink(r)} key={r.exp.key + r.run + r.file.id}>
+        <a className="row" href={fileLink(r, activeRun)} key={r.exp.key + r.run + r.file.id}>
           <Glyph kind={r.file.kind} />
           <span className="clip" title={r.file.title}>
             {r.file.title}

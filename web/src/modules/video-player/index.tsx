@@ -16,7 +16,9 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
   const start = Number(config.originMs);
   const time = state.time;
   const position = time === undefined ? 0 : (time - start) / 1000;
-  const outside = !!duration && (position < 0 || position > duration);
+  // The shared clock is integral milliseconds. A fractional end may round up.
+  const outside =
+    !!duration && (position < 0 || (time ?? start) - start > Math.round(duration * 1000));
   const stamp = start !== 0 ? observation(time ?? start) : undefined;
   const offset = position.toFixed(3) + ' s';
   const point = useInstrument(
@@ -43,7 +45,7 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
     if (target.current !== undefined) return;
     if (Math.abs(position - el.currentTime) >= 0.0005) {
       target.current = position;
-      el.currentTime = position;
+      el.currentTime = Math.min(position, el.duration);
     }
   }, [duration, time, outside, position]);
   useEffect(() => {
@@ -55,6 +57,8 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
   }
   useEffect(() => {
     const el = ref.current;
+    // A cached video may already have metadata when Suspense attaches this tree.
+    if (el && el.readyState >= 1 && Number.isFinite(el.duration)) setDuration(el.duration);
     return () => {
       if (el) cancel(el);
     };
@@ -102,10 +106,10 @@ function Player({inputs, state, emit, motion, config}: ModuleProps) {
               !outside &&
               pending !== position &&
               Math.abs(position - el.currentTime) > 0.001 &&
-              position <= el.duration
+              position <= el.duration + 0.0005
             ) {
               target.current = position;
-              el.currentTime = position;
+              el.currentTime = Math.min(position, el.duration);
             }
           }
         }}

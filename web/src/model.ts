@@ -284,10 +284,11 @@ export function browserFiles(exp: Experiment, run: Run | undefined, query: URLSe
   return {entries, index, selected: entries[index]};
 }
 
-export function fileLink(ref: FileRef) {
+export function fileLink(ref: FileRef, selectedRun?: string) {
   return link('experiments', ref.exp.key, {
     tab: 'results',
-    run: ref.run,
+    run: ref.run ?? selectedRun,
+    scope: !ref.run && selectedRun ? 'common' : undefined,
     artifact: ref.file.id,
   });
 }
@@ -480,15 +481,19 @@ export function canonical(value: unknown): string {
  * cannot support a ranking, even if both metric files use the same units.
  */
 export function cohort(a: Experiment, b: Experiment, runA?: Run, runB?: Run) {
-  function ids(e: Experiment, run?: Run) {
-    const data = [...e.datasets, ...(run?.datasets || [])];
+  function ids(data: string[]) {
     if (!data.length || data.some((v) => !v.trim() || v.includes('[비공개]'))) return;
     return JSON.stringify([...new Set(data)].sort());
   }
-  const left = ids(a, runA);
-  const right = ids(b, runB);
+  const inputsA = runA?.datasets || [];
+  const inputsB = runB?.datasets || [];
+  const left = ids([...a.datasets, ...inputsA]);
+  const right = ids([...b.datasets, ...inputsB]);
   if (!left || !right) return '데이터셋 미확인';
   if (left !== right) return '데이터셋 불일치';
+  // An experiment can enumerate a pool of inputs while runs use different subsets.
+  if (inputsA.length && inputsB.length && ids(inputsA) !== ids(inputsB))
+    return '실행별 데이터셋 불일치';
   return '';
 }
 export function verdict(a?: Metric, b?: Metric) {
