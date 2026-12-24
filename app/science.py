@@ -123,6 +123,25 @@ def stream(
     )
 
 
+def reviewed_artifacts(collections: list[Record]) -> set[str]:
+    """Collect exact artifact handles declared by the installed analysis modules.
+
+    Only manifests authenticated by the local deployment may opt a revision
+    into the same byte stream as a scientific panel. Inputs from user Views
+    and research metadata do not participate in this list.
+    """
+    return {
+        handle
+        for collection in collections
+        for entry in collection["entries"]
+        if entry.get("key")
+        for view in entry["views"]
+        if isinstance(handle := view.get("artifact"), str)
+        and re.fullmatch("[a-f0-9]{32}", handle)
+        and view.get("src") == "/api/science/" + handle
+    }
+
+
 def _sealed(files: Record, installation: Path, name: str) -> bytes:
     """Load private code only from the operator's separate deployment allowlist."""
     raw = safe.read_bytes(installation / ".local", name.removeprefix(".local/"), 8 * 1024 * 1024)

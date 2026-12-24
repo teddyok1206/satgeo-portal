@@ -134,3 +134,39 @@ def test_quarantined_supplement_does_not_publish_artifacts(tmp_path: Path) -> No
         assert ("new" in main.incoming) == visible
         assert len(main.data["experiments"]) == 1 + int(visible)
         extra.cache.unlink()
+
+
+def test_only_pinned_native_artifacts_can_supply_exact_bytes(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    result = root / "measurement.csv"
+    original = b"sample,value\r\n01,0.1234567890123456\r\n"
+    result.write_bytes(original)
+    pin = artifacts.describe(root, result.name)["id"]
+    view = dict(src="/api/science/" + pin, artifact=pin)
+    entry = dict(key="study/E-001", views=[view])
+
+    def approved() -> set[str]:
+        return science.reviewed_artifacts([dict(entries=[entry])])
+
+    assert approved() == {pin}
+    request = Request({"type": "http", "headers": []})
+    stream = science.stream(root, result.name, pin, request, reviewed=pin in approved())
+
+    async def consume() -> bytes:
+        return b"".join([block async for block in stream.body_iterator])
+
+    assert asyncio.run(consume()) == original
+    result.write_bytes(original + b"02,4\n")
+    assert artifacts.describe(root, result.name)["id"] not in approved()
+    with pytest.raises(ValueError):
+        science.stream(root, result.name, pin, request, reviewed=True)
+    for wrong in (
+        "data/measurement.csv",
+        "/api/science/" + pin + "?q=1",
+        "/api/science/" + "a" * 32,
+    ):
+        view["src"] = wrong
+        assert not approved()
+    view["src"] = "/api/science/" + pin
+    entry.pop("key")
+    assert not approved()

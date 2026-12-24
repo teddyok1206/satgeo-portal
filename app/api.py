@@ -49,6 +49,7 @@ class Catalog:
         self.lock = threading.Lock()
         self.items: dict[str, Any] = {}
         self.bound: dict[str, tuple[Path, dict[str, Any]]] = {}
+        self.reviewed: set[str] = set()
         self.incoming: dict[str, Any] = {}
         self.links: project_links.Links | None = None
         self.direct: dict[str, Any] = {}
@@ -73,6 +74,7 @@ class Catalog:
                 for a in result["artifacts"]
                 if a["preview"] != "metadata"
             }
+        self.reviewed = science.reviewed_artifacts(self.baseline["collections"])
         for c in collections.values():
             # A missing or invalid opt-in registry must not trigger a legacy source scan.
             self.bound.update(c.connect(self.baseline, lazy=True))
@@ -573,7 +575,10 @@ def create_app(
         catalog.refresh()
         try:
             base, item = locate(registered(identifier))
-            return science.stream(base, item["path"], item["id"], request)
+            # Only the same approved revision in a currently active direct project
+            # can supply native analysis bytes. locate() rechecks its grant above.
+            reviewed = identifier in catalog.reviewed and catalog.direct.get(identifier) is item
+            return science.stream(base, item["path"], item["id"], request, reviewed=reviewed)
         except (KeyError, OSError, ValueError, TypeError, OverflowError, RecursionError):
             raise HTTPException(404) from None
 
