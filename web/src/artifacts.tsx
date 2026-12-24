@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {referencedOwner} from './analysis-index.ts';
 import {collectionFor, destination} from './collection.tsx';
 import {useMotion} from './motion/provider.tsx';
 import {play} from './motion/transitions.ts';
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   browserFiles,
+  link,
   type Experiment,
   type Run,
   bytes,
@@ -486,6 +488,22 @@ export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
           </button>
         </div>
       </div>
+      {analysis?.entry.views.map((item) => {
+        const owner = referencedOwner(analysis.collection, analysis.entry, item);
+        return owner ? (
+          <a
+            className="hint"
+            key={item.id}
+            href={link('experiments', owner, {
+              tab: 'results',
+              scope: 'common',
+              artifact: item.artifact,
+            })}
+          >
+            참조 · {owner} · {item.label}
+          </a>
+        ) : null;
+      })}
       {view && analysis && (
         <a href={destination(analysis.collection, analysis.entry, view.id)}>분석에서 보기</a>
       )}

@@ -7,9 +7,22 @@ export interface StudyView {
   src: string;
   layer: string;
   artifact?: string;
+  owner_key?: string;
   /** Optional explicit category from a reviewed collection. Never inferred from a study number. */
   category?: string;
 }
+/** Show a cross-experiment reference only for its declared owner and exact common file. */
+export function referencedOwner(collection: Collection, entry: Entry, view: StudyView) {
+  if (!view.owner_key || !view.artifact || view.owner_key === entry.key) return;
+  return collection.entries.find(
+    (owner) =>
+      owner.key === view.owner_key &&
+      owner.views.some(
+        (item) => !item.owner_key && item.artifact === view.artifact && item.src === view.src,
+      ),
+  )?.key;
+}
+
 export interface Entry {
   id: string;
   key?: string;

@@ -48,3 +48,18 @@ test('favorites and recent panels are scoped, bounded and pruned against registe
     else delete globalThis.localStorage;
   }
 });
+
+test('references require the exact common artifact in the owning experiment', async () => {
+  const {referencedOwner} = await import('../src/analysis-index.ts');
+  const f = {artifact: 'id', src: 'sample.csv'};
+  const a = {key: 'x/A', views: [f]};
+  const ref = {...f, owner_key: a.key};
+  const b = {key: 'x/B', views: [ref]};
+  const c = {entries: [b, a]};
+  assert.equal(referencedOwner(c, b, ref), a.key);
+  assert.equal(referencedOwner(c, a, ref), undefined);
+  assert.equal(referencedOwner(c, b, {...ref, artifact: 'stale'}), undefined);
+  assert.equal(referencedOwner(c, b, {...ref, src: 'other.csv'}), undefined);
+  a.views = [];
+  assert.equal(referencedOwner(c, b, ref), undefined);
+});

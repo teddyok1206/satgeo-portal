@@ -17,6 +17,7 @@ import {useInstrument} from './readout.tsx';
 import {moveFocus} from './keys.tsx';
 import {
   category,
+  referencedOwner,
   panelSession,
   entryHistory,
   tabRevision,
@@ -75,8 +76,10 @@ function Mounted({
   const scope = standalone ? '' : catalog.workspace || 'session';
   const pin = tabRevision(collection, entry, view, catalog.snapshot_at || catalog.indexed_at);
   const readonlyState = new URLSearchParams(standalone ? '' : route.query.get('state') || '');
+  const owner = referencedOwner(collection, entry, view);
   const values: [string, string][] = [
-    ['자료 범위', entry.key ? '실험 공통' : '공통 자료'],
+    ['자료 범위', owner ? '다른 실험에서 참조' : entry.key ? '실험 공통' : '공통 자료'],
+    ...(owner ? [['원본 실험', owner] as [string, string]] : []),
     ['유형', category(view)],
   ];
   for (const [key, label] of [
@@ -186,6 +189,18 @@ function Mounted({
   }, [collection, entry, view, standalone, request, pin, scope]);
   return (
     <>
+      {owner && (
+        <a
+          className="hint"
+          href={link('experiments', owner, {
+            tab: 'results',
+            scope: 'common',
+            artifact: view.artifact,
+          })}
+        >
+          원본 실험 · {owner}
+        </a>
+      )}
       {error && (
         <p role="alert" className="observation-note">
           등록된 분석 모듈 또는 자료를 확인하세요. 다른 탭은 계속 사용할 수 있습니다.
