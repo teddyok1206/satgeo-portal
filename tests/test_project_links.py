@@ -295,8 +295,15 @@ def test_no_binding_io_during_daily_start(tmp_path: Path) -> None:
     collection.relative = "study"
     collection.files = {pin["path"]: pin["id"]}
     collection.entries = [dict(key="demo/a", views=[dict(artifact="frozen", src=pin["path"])])]
+    collection.code = b""
+    collection.title = "Sample"
+    collection.name = "sample"
+    catalog = api.Catalog(base, base / "empty.json")
+    catalog.data = snapshot
+    assert catalog.links is None
     with patch("app.safe.opened", side_effect=AssertionError):
-        bound = collection.connect(snapshot, lazy=True)
+        catalog.attach({"sample": collection}, None)
+    bound = catalog.bound
     assert target["preview"] == "text"
     assert "before" in str(artifacts.preview(*bound["frozen"]))
     file.write_text("after")

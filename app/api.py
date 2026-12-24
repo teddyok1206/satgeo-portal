@@ -63,7 +63,8 @@ class Catalog:
         """Add presentation declarations without changing the pinned index."""
         self.baseline = dict(self.data, collections=[c.navigation() for c in collections.values()])
         for c in collections.values():
-            self.bound.update(c.connect(self.baseline, lazy=self.links is not None))
+            # A missing or invalid opt-in registry must not trigger a legacy source scan.
+            self.bound.update(c.connect(self.baseline, lazy=True))
         for exp in self.baseline["experiments"]:
             self.items.update({a["id"]: a for a in exp["artifacts"] if a["id"] in self.bound})
         self.extra = extra
