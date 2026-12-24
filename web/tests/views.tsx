@@ -109,6 +109,22 @@ render('#/projects/test-project', <ProjectPage project={project} />, [
   '&lt;img',
   '관련 실험',
 ]);
+assert.ok(!render('#/projects', <ProjectPage />, ['프로젝트']).includes('기존 폴더 연결'));
+catalog.project_links = true;
+render('#/projects', <ProjectPage />, ['기존 폴더 연결', '연결 관리']);
+render(
+  '#/projects/test-project',
+  <ProjectPage
+    project={{
+      ...project,
+      direct: true,
+      status: 'planned',
+      project_type: 'laboratory_assignment',
+    }}
+  />,
+  ['원본 직접 감시', '읽기 전용', '계획 중', '연구실 과제'],
+);
+delete catalog.project_links;
 render('#/experiments', <Experiments />, ['실험 목록', 'EX-001']);
 render(
   '#/experiments/test-project/EX-001?run=r01&tab=results',

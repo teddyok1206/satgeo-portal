@@ -62,17 +62,31 @@ def _label(root: Path, filename: str, project: str, issues: list[str], series: s
     return series or project
 
 
-def projects(root: Path, issues: list[str] | None = None) -> list[Record]:
+def projects(
+    root: Path, issues: list[str] | None = None, *, selected: tuple[str, ...] | None = None
+) -> list[Record]:
     """Recognize explicit project folders with optional display declarations."""
     issues = [] if issues is None else issues
     results: list[Record] = [
         dict(id=name, title=name, description="", path=f"projects/{name}")
-        for name in folders(root / "projects")
+        for name in (folders(root / "projects") if selected is None else selected)
         if safe.redact(name) == name and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
     ]
     for item in results:
         folder = root / item["path"]
         item["title"] = _label(folder, "project.yaml", item["id"], issues)
+        if selected is not None:
+            item["direct"] = True
+            try:
+                record = contract.read_record(folder, "project.yaml")
+                for key in ("status", "project_type", "description"):
+                    value = record.get(key)
+                    if isinstance(value, str) and len(value) <= 512 and safe.redact(value) == value:
+                        item[key] = value
+            except FileNotFoundError:
+                pass
+            except ERRORS:
+                continue
         item["series"] = [
             dict(
                 id=name,

@@ -64,7 +64,7 @@ def verify_installation() -> tuple[dict[str, Any], Detached | None]:
     control.ORIGIN = api.URL = f"http://127.0.0.1:{port}"
     roster = registry.load(settings.SERVICES)
     profile = observation.Profile(settings.CONFIG, roster, api.URL)
-    if config.get("operations") or config.get("collections"):
+    if config.get("operations") or config.get("collections") or config.get("project_access"):
         if profile.managed_service or config.get("display"):
             raise ValueError("Conflicting application profiles")
         return config, None
@@ -101,11 +101,18 @@ def dispatch(operation: str, args: list[str]) -> int | None:
     try:
         if operation == "--help":
             print("일상용 · start / status / stop / restart / doctor / validate-services")
+            print("프로젝트 관리 · project-key (직접 연결 설치 전용)")
             print("제어 인증 · control-key (등록된 앱의 제어는 포털에서 실행)")
             return 0
         if operation == "stop":
             return service.control("stop")
         config, manager = verify_installation()
+        if operation == "project-key" and config.get("project_access") and not args:
+            from app.project_links import Links
+
+            linked = Links(config["project_access"], settings.LOCAL)
+            print(management.issue_key(linked.folder, linked.root))
+            return 0
         if operation in {"display-stop", "display-status"}:
             if manager is None:
                 print("독립 표시 서버를 사용하지 않는 설치입니다.")

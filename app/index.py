@@ -7,6 +7,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Iterator
@@ -73,13 +74,17 @@ def _latest(exp: Record) -> float:
 
 
 def _collect(
-    root: Path, adapter: ModuleType | None, memo: dict[str, adapters.Entry] | None
+    root: Path,
+    adapter: ModuleType | None,
+    memo: dict[str, adapters.Entry] | None,
+    *,
+    selected: tuple[str, ...] | None = None,
 ) -> Record:
     """Collect valid entries and quarantine ambiguous IDs as a group."""
     stamp = datetime.now(timezone.utc).isoformat()
     issues: list[str] = []
     empty = settings.MODE == "empty" and root == settings.ROOT
-    projects = [] if empty else adapters.projects(root, issues)
+    projects = [] if empty else adapters.projects(root, issues, selected=selected)
     experiments: list[Record] = []
     systems: dict[str, str] = {}
     if adapter is not None:
@@ -137,7 +142,11 @@ def _collect(
                     "event=view_fallback key=%s error=%s", experiment["key"], type(error).__name__
                 )
                 issues.append(f"{experiment['key']} · View 해석 오류")
-    storage = relations.storage(root, projects, experiments, systems, stamp, empty=empty)
+    storage = (
+        []
+        if selected is not None
+        else relations.storage(root, projects, experiments, systems, stamp, empty=empty)
+    )
     if adapter is not None:
         storage = adapter.storage(root, projects, storage)
     locations.attach(root, storage, experiments, stamp, issues)
@@ -156,11 +165,20 @@ def _collect(
     )
 
 
-def build(root: Path, *, memo: dict[str, adapters.Entry] | None = None) -> Record:
+def build(
+    root: Path,
+    *,
+    memo: dict[str, adapters.Entry] | None = None,
+    selected: tuple[str, ...] | None = None,
+) -> Record:
     """Load a private adapter only for its registered research root.
 
     An extension failure must not hide unrelated contract-native experiments.
     """
+    if selected is not None:
+        if any(not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", pid) for pid in selected):
+            raise ValueError("Invalid project scope")
+        return _collect(root, None, memo, selected=selected)
     if root != settings.ROOT or settings.MODE != "research" or settings.ADAPTER is None:
         return _collect(root, None, memo)
     try:

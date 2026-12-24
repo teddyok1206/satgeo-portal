@@ -34,3 +34,30 @@ def merge(base: Record, fresh: Record) -> Record:
         graph=dict(nodes=list(nodes.values()), edges=list(edges.values())),
         publications=base["publications"] + fresh["publications"],
     )
+
+
+def direct(base: Record, fresh: Record) -> tuple[Record, dict[str, Record]]:
+    """Prefer approved live declarations while retaining legacy views and provenance."""
+    merged = merge(base, fresh)
+    merged["snapshot_at"] = base.get("snapshot_at", base["indexed_at"])
+    merged["indexed_at"] = max(fresh["indexed_at"], base["indexed_at"])
+    if merged["experiments"] is base["experiments"]:
+        return merged, {}
+    source = {p["id"]: p for p in fresh["projects"]}
+    projects = []
+    for project in merged["projects"]:
+        if live := source.get(project["id"]):
+            series = {s["id"]: s for s in [*project.get("series", []), *live["series"]]}
+            project = dict(project, **live)
+            project["series"] = list(series.values())
+        projects.append(project)
+    merged["projects"] = projects
+    labels = {n["id"]: n for n in fresh["graph"]["nodes"] if n["kind"] in ("project", "series")}
+    merged["graph"]["nodes"] = [labels.get(n["id"], n) for n in merged["graph"]["nodes"]]
+    files = {
+        item["id"]: item
+        for exp in fresh["experiments"]
+        for record in [exp, *exp["runs"]]
+        for item in record["artifacts"]
+    }
+    return merged, files

@@ -61,21 +61,7 @@ def describe(root: Path, path: str, title: str = "", kind: str = "") -> Record:
     if not safe.allowed(path):
         raise ValueError("Private file")
     info = safe.file_info(root, path)
-    suffix = Path(path).suffix.lower()
-    preview = "metadata"
-    if suffix in IMAGE_TYPES:
-        kind = kind or "figure"
-        if info.st_size <= (2**20 if suffix == ".svg" else IMAGE_LIMIT):
-            preview = "image"
-    elif suffix == ".csv":
-        preview = "csv"
-        kind = kind or "table"
-    elif suffix in TEXT_TYPES:
-        preview = "text"
-        if suffix in {".md", ".html", ".htm"}:
-            kind = kind or "report"
-        if suffix in {".json", ".yaml", ".yml", ".geojson"} and info.st_size > TEXT_LIMIT:
-            preview = "metadata"
+    kind, preview = classify(path, info.st_size, kind)
     return dict(
         id=identifier(path, info),
         path=path,
@@ -85,6 +71,26 @@ def describe(root: Path, path: str, title: str = "", kind: str = "") -> Record:
         preview=preview,
         modified=datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat(),
     )
+
+
+def classify(path: str, size: int, kind: str = "") -> tuple[str, str]:
+    """Derive display capabilities from a declared size without probing the file."""
+    suffix = Path(path).suffix.lower()
+    preview = "metadata"
+    if suffix in IMAGE_TYPES:
+        kind = kind or "figure"
+        if size <= (2**20 if suffix == ".svg" else IMAGE_LIMIT):
+            preview = "image"
+    elif suffix == ".csv":
+        preview = "csv"
+        kind = kind or "table"
+    elif suffix in TEXT_TYPES:
+        preview = "text"
+        if suffix in {".md", ".html", ".htm"}:
+            kind = kind or "report"
+        if suffix in {".json", ".yaml", ".yml", ".geojson"} and size > TEXT_LIMIT:
+            preview = "metadata"
+    return kind or "output", preview
 
 
 def _svg(data: bytes) -> bytes:

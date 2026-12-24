@@ -1,4 +1,7 @@
 export type Project = {
+  direct?: boolean;
+  status?: string;
+  project_type?: string;
   id: string;
   title: string;
   path: string;
@@ -95,6 +98,7 @@ export type Storage = {
   missing: string[];
 };
 export type Catalog = {
+  project_links?: boolean;
   collections?: import('./collection.tsx').Collection[];
   snapshot_at?: string;
   publications?: import('./publications.tsx').Publication[];

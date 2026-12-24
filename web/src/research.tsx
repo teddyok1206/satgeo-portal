@@ -1,3 +1,4 @@
+import {ProjectActions} from './project-links.tsx';
 import {ResearchList} from './experiment-table.tsx';
 import {experimentQuery} from './columns.ts';
 import {savePreference} from './preferences.ts';
@@ -62,6 +63,7 @@ function ProjectsList() {
           <Folder />
           <div>
             <strong>{p.title}</strong>
+            {p.direct && <span className="project-mode">직접 감시</span>}
             <code>{p.path}</code>
           </div>
           <span>
@@ -158,7 +160,7 @@ export function ProjectPage({project}: {project?: Project}) {
       <Empty>등록되지 않은 프로젝트입니다.</Empty>
     ) : (
       <>
-        <Head>프로젝트</Head>
+        <Head actions={<ProjectActions />}>프로젝트</Head>
         <ProjectsList />
       </>
     );
@@ -170,8 +172,36 @@ export function ProjectPage({project}: {project?: Project}) {
   );
   return (
     <>
-      <Head actions={<Viewer url={project.viewer} />}>{project.title}</Head>
+      <Head
+        actions={
+          <>
+            <ProjectActions project={project} />
+            <Viewer url={project.viewer} />
+          </>
+        }
+      >
+        {project.title}
+      </Head>
       <code className="filepath">{project.path}</code>
+      {project.direct && (
+        <div className="row wrap subtle" data-direct-project="">
+          {[
+            '원본 직접 감시 · 읽기 전용',
+            project.status === 'planned'
+              ? '계획 중'
+              : project.status && Object.hasOwn(statuses, project.status)
+                ? statuses[project.status]
+                : project.status,
+            project.project_type === 'laboratory_assignment'
+              ? '연구실 과제'
+              : project.project_type === 'independent_research'
+                ? '독립 연구'
+                : project.project_type,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </div>
+      )}
       <p>{project.description}</p>
       <div className="row wrap">
         <GraphLink id={'project:' + project.id} />

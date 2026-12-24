@@ -1,0 +1,93 @@
+.project-dialog {
+  width: 480px;
+  padding: var(--space-6);
+  background: var(--toolbar);
+  border-radius: var(--radius-panel);
+}
+.project-dialog :is(header, footer, section, .project-path) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.project-dialog header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.project-dialog h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.project-dialog footer {
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.project-dialog section {
+  padding: 12px 0;
+  border-bottom: var(--stroke);
+}
+.project-dialog section div {
+  margin-right: auto;
+  flex: 1;
+  min-width: 132px;
+  overflow-wrap: anywhere;
+}
+.project-dialog p,
+.project-dialog details {
+  font-size: 13px;
+  color: var(--soft);
+  line-height: 1.65;
+}
+.project-dialog details {
+  margin-top: 12px;
+}
+.project-dialog summary {
+  cursor: pointer;
+}
+.project-dialog label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.project-dialog :is(input, select) {
+  width: 100%;
+  background: var(--canvas);
+}
+.project-dialog input {
+  min-height: var(--control-height);
+  padding: 4px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+}
+.project-dialog small {
+  display: block;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.project-dialog .project-path {
+  justify-content: space-between;
+  background: var(--canvas);
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius);
+  color: var(--soft);
+  font-size: 13px;
+}
+.project-dialog [role='alert'] {
+  color: var(--bad);
+}
+.project-dialog [role='status'] {
+  color: var(--accent);
+}
+.projects .project-mode {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--soft);
+  margin-left: 8px;
+}
+.projects a > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

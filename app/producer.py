@@ -29,10 +29,26 @@ def _rename_exclusive(parent: int, stage: str, target: str) -> None:
         raise OSError(code, os.strerror(code))
 
 
-def _publish(parent: int, target: str, name: str, record: contract.Record) -> None:
+def _publish(
+    parent: int, target: str, name: str, record: contract.Record, *, guides: bool = False
+) -> None:
     """Publish validated bytes without exposing a partially initialized folder."""
     files = {name: contract.encode_record(record, name)}
     if name == "project.yaml":
+        if guides:
+            files["README.md"] = (
+                f"# {record['title']}\n\n"
+                "## 연구 계획\n\n계획 중 · 연구 목표와 개발 환경은 미정입니다.\n\n"
+                "## 다음 단계\n\n연구 범위와 입력 자료를 확인한 뒤 실험 계획을 작성합니다.\n"
+            ).encode()
+            files["AGENTS.md"] = (
+                "# 연구 작업 지침\n\n"
+                "- 상위 지침과 연구 원본을 보존하고 미확인 목표·수치·결과를 만들지 않는다.\n"
+                "- 코드와 입력 자료, 결과를 구분하고 입력 출처·버전·환경·조건을 기록한다.\n"
+                "- Producer CLI로만 발번한다. 예약 원장을 직접 편집하거나 초기화하지 않는다.\n"
+                "- experiment.yaml과 runs/<id>/run.yaml에 실패와 중단을 포함한 실행을 기록한다.\n"
+                "- 지표의 단위·평가 조건과 산출물 ID·상대 경로를 등록하고 완료 전 검증한다.\n"
+            ).encode()
         ledger = reservations.initial(record["project_id"])
         files[reservations.NAME] = reservations.encode(record["project_id"], ledger)
     stage = ".portal-" + uuid.uuid4().hex
@@ -58,13 +74,17 @@ def _publish(parent: int, target: str, name: str, record: contract.Record) -> No
 
 
 @contextlib.contextmanager
-def _locked_parent(path: Path) -> Iterator[int]:
+def _locked_parent(path: Path, *, expected: tuple[int, int] | None = None) -> Iterator[int]:
     """Serialize ID checks with publication, leaving no lock file in the project."""
     with safe.directory(path.parent) as root:
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(path.name, dir_fd=root)
+        if expected is None:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path.name, dir_fd=root)
         parent = os.open(path.name, safe.DIRECTORY, dir_fd=root)
         try:
+            info = os.fstat(parent)
+            if expected is not None and expected != (info.st_dev, info.st_ino):
+                raise ValueError("프로젝트 상위 경로가 교체됐습니다.")
             fcntl.flock(parent, fcntl.LOCK_EX)
             yield parent
         finally:

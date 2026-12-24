@@ -66,7 +66,7 @@ import {
 } from './workspace.tsx';
 import {MotionProvider} from './motion/provider.tsx';
 import {useIndicator, useWorkspaceScroll, useArrivals} from './motion/hooks.ts';
-import './styles.css';
+import './styles.css';import './project-links.css';
 import './motion.css';
 import './graph-motion.css';
 import './viewer-motion.css';

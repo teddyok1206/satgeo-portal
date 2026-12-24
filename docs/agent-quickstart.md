@@ -16,3 +16,5 @@
 기존 프로젝트는 발번 전 [예약 원장과 초기화 조건](agent-workflow.md)을 먼저 검토한다. 번호가 비어 보여도 재사용하지 않는다. [고정 인용](publications.md)에서는 실행 당시의 내용 지문과 확인한 원본 식별자를 기록한다.
 
 [연구 담당 공통 프롬프트](agent-prompt.md) · [위성영상·AIS 항적·PSF·그래프·MP4·두 실행 예제](science-modules.md)
+
+[직접 감시](daily.md#승인한-연구-폴더-직접-감시)가 표시된 프로젝트의 신규 실험은 해당 연구 폴더의 `experiments/` 아래에 기록한다. 실험 선언은 `experiment.yaml`, 실행 선언은 `runs/<id>/run.yaml`에 둔다. 실험 등록·발번과 검증에는 승인된 Producer CLI를 사용한다. 기존 원장이 없거나 이력이 불확실하면 발번을 중지한다. 포털의 incoming에 원장이나 실험을 중복 생성하지 않는다. 제목과 상태는 연구 원본의 `project.yaml`에서 관리한다. 포털은 `status`, `project_type`, `description`에 입력한 짧은 공개 문자열도 읽는다. 결과 파일은 선언에 연결해야 표시된다.

@@ -35,7 +35,14 @@ def _project_id(path: Path) -> str:
     return path.name
 
 
-def _init(path: Path, title: str, series: bool) -> str:
+def initialize(
+    path: Path,
+    title: str,
+    series: bool,
+    *,
+    project_type: str | None = None,
+    parent_identity: tuple[int, int] | None = None,
+) -> str:
     """Create a fresh project or series folder with one minimal identity declaration."""
     if not title.strip() or len(title) > 512 or safe.redact(title) != title:
         raise ValueError("표시 제목을 확인하세요.")
@@ -50,10 +57,20 @@ def _init(path: Path, title: str, series: bool) -> str:
     data: contract.Record = dict(schema_version=1, project_id=project, title=title)
     if series:
         data["series_id"] = path.name
-    with producer._locked_parent(path.parent) as fd:
+    if parent_identity is not None:
+        data["status"] = "planned"
+        if project_type:
+            data["project_type"] = project_type
+    with producer._locked_parent(path.parent, expected=parent_identity) as fd:
         if any(name.casefold() == path.name.casefold() for name in os.listdir(fd)):
             raise ValueError("이미 존재하는 ID입니다.")
-        producer._publish(fd, path.name, "series.yaml" if series else "project.yaml", data)
+        producer._publish(
+            fd,
+            path.name,
+            "series.yaml" if series else "project.yaml",
+            data,
+            guides=parent_identity is not None,
+        )
     return path.name
 
 
@@ -169,7 +186,7 @@ def _execute(args: argparse.Namespace) -> int:
         ):
             raise ValueError("로컬 연구 경로를 사용하세요.")
         if args.operation in {"init-project", "init-series"}:
-            answer = _init(path, args.title, args.operation == "init-series")
+            answer = initialize(path, args.title, args.operation == "init-series")
         elif args.operation in {"next-id", "allocate-experiment"}:
             answer = _allocate(path, args)
         else:

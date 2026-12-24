@@ -159,6 +159,8 @@ class Incremental:
     def __init__(self, root: Path, cache: Path):
         self.root = root
         self.cache = cache
+        self.scope: Callable[[], tuple[str, ...]] | None = None
+        self.latest: Record | None = None
         self.memo: dict[str, adapters.Entry] = {}
         self.sample: Sample | None = None
         self.changed = 0
@@ -185,12 +187,15 @@ class Incremental:
         if self.root == settings.ROOT and settings.OVERLAYS is not None:
             for name in adapters.folders(settings.OVERLAYS / "projects"):
                 _project(sample, settings.OVERLAYS, name, overlay=True)
-        for name in adapters.folders(self.root / "projects"):
+        names = self.scope() if self.scope else adapters.folders(self.root / "projects")
+        if self.scope:
+            sample.context["scope"] = names
+        for name in names:
             if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name) and safe.redact(name) == name:
                 _project(sample, self.root, name)
         with safe.directory(self.root) as root_fd:
             for path, entry in self.memo.items():
-                if entry.references:
+                if entry.references and (not self.scope or path in sample.records):
                     sample.assets[path] = _assets(
                         root_fd, (str(ref.relative_to(self.root)) for ref in entry.references)
                     )
@@ -260,12 +265,16 @@ class Incremental:
             }
             for path in pending:
                 memo.setdefault(path, adapters.Entry(None, [], {}))
-            catalog = index.build(self.root, memo=memo)
+            if self.scope:
+                catalog = index.build(self.root, memo=memo, selected=sample.context["scope"])
+            else:
+                catalog = index.build(self.root, memo=memo)
             # Never commit the memo before the on-disk publication succeeds.
             previous = self.memo, self._external
             self.memo = memo
             try:
-                self._record_assets(catalog, memo)
+                if not self.scope:
+                    self._record_assets(catalog, memo)
                 after = self._sample()
                 # New references become visible only after parsing. Existing
                 # metadata must remain stable throughout the transaction.
@@ -296,6 +305,7 @@ class Incremental:
             self.indexed_at = catalog["indexed_at"]
             self._version = self._version_on_disk()
             self.sample = after
+            self.latest = catalog
             return catalog
 
 

@@ -160,7 +160,7 @@ class Collection:
         ):
             raise ValueError("Ambiguous entry or view")
 
-    def connect(self, snapshot: Record) -> dict[str, tuple[Path, Record]]:
+    def connect(self, snapshot: Record, *, lazy: bool = False) -> dict[str, tuple[Path, Record]]:
         """Reconnect only declared common artifacts to pinned, matching originals."""
         bound = {}
         entries = {e["key"]: e for e in self.entries if e.get("key")}
@@ -185,6 +185,14 @@ class Collection:
                     or item["path"] != self.relative + "/" + src
                     or item["preview"] != "metadata"
                 ):
+                    continue
+                if lazy:
+                    # The sealed revision is verified by each preview/stream on open.
+                    # Do not open any original during startup or an unrelated refresh.
+                    if safe.allowed(src):
+                        _, mode = artifacts.classify(src, item["size"])
+                        item["preview"] = mode
+                        bound[item["id"]] = (self.base, dict(item, path=src, id=self.files[src]))
                     continue
                 try:
                     live = artifacts.describe(self.base, src)

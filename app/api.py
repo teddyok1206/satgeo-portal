@@ -23,6 +23,7 @@ from app import (
     index,
     observation,
     operations,
+    project_links,
     registry,
     safe,
     science,
@@ -47,6 +48,9 @@ class Catalog:
         self.items: dict[str, Any] = {}
         self.bound: dict[str, tuple[Path, dict[str, Any]]] = {}
         self.incoming: dict[str, Any] = {}
+        self.links: project_links.Links | None = None
+        self.direct: dict[str, Any] = {}
+        self.linked_at: str | None = None
         self.frozen = False
         self.require_cache = False
         self.raw = b""
@@ -59,7 +63,7 @@ class Catalog:
         """Add presentation declarations without changing the pinned index."""
         self.baseline = dict(self.data, collections=[c.navigation() for c in collections.values()])
         for c in collections.values():
-            self.bound.update(c.connect(self.baseline))
+            self.bound.update(c.connect(self.baseline, lazy=self.links is not None))
         for exp in self.baseline["experiments"]:
             self.items.update({a["id"]: a for a in exp["artifacts"] if a["id"] in self.bound})
         self.extra = extra
@@ -77,15 +81,22 @@ class Catalog:
     def refresh(self) -> None:
         """Use one opened revision for both cache identity and the decoded snapshot."""
         if self.frozen:
-            if self.extra and self.baseline is not None:
+            if self.extra is not None and self.baseline is not None:
                 with self.lock:
                     try:
                         self.extra.refresh()
                     except (OSError, ValueError, KeyError):
                         return
-                    if self.extra.version != self.version:
+                    direct = self.links.watcher.engine.latest if self.links else None
+                    stamp = direct["indexed_at"] if direct else None
+                    if self.extra.version != self.version or self.linked_at != stamp:
                         merged = supplement.merge(self.baseline, self.extra.data)
                         self.incoming = self.extra.items if "snapshot_at" in merged else {}
+                        if self.links:
+                            merged["project_links"] = True
+                        if direct:
+                            merged, self.direct = supplement.direct(merged, direct)
+                        self.linked_at = stamp
                         self._combine(merged)
                         self.version = self.extra.version
             return
@@ -188,15 +199,26 @@ def create_app(
         catalog.extra = Catalog(folder, index.cache_path(folder, "incoming"))
         catalog.extra.require_cache = True
         watcher = discovery.Watcher(folder, catalog.extra.cache)
+        if "project_access" in deployment:
+            try:
+                catalog.links = project_links.Links(
+                    deployment["project_access"], index.PORTAL / ".local"
+                )
+            except (OSError, ValueError, KeyError, TypeError):
+                catalog.data["issues"].append("직접 감시 경로 오류 · 기본 색인만 표시합니다.")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if watcher:
             watcher.start()
+        if catalog.links:
+            catalog.links.watcher.start()
         startup = asyncio.create_task(live.startup()) if live else None
         try:
             yield
         finally:
+            if catalog.links:
+                catalog.links.watcher.stop()
             if watcher:
                 watcher.stop()
             if startup:
@@ -219,6 +241,8 @@ def create_app(
         }
         catalog.attach(collections, catalog.extra)
         science.mount(app, collections)
+    if catalog.links:
+        catalog.links.mount(app, URL, catalog)
     observed: list[str] = []
     if deployment.get("operations") and profile and registry_dir:
         live = operations.Operations(
@@ -285,6 +309,11 @@ def create_app(
             return JSONResponse({"detail": "Forbidden"}, status_code=403)
         if (
             profile
+            and not (
+                catalog.links
+                and request.method == "POST"
+                and request.url.path == project_links.ENDPOINT
+            )
             and not (live and live.permits(request.method, request.url.path))
             and not profile.permits_control(request.method, request.url.path)
             and (
@@ -399,7 +428,14 @@ def create_app(
         catalog.refresh()
         if watcher is None:
             return dict(enabled=False, state="frozen", indexed_at=catalog.data["indexed_at"])
-        return dict(watcher.status(), indexed_at=catalog.data["indexed_at"])
+        result = dict(watcher.status(), indexed_at=catalog.data["indexed_at"])
+        if catalog.links:
+            linked = catalog.links.watcher.status()
+            if catalog.links.registry_issue:
+                linked.update(state="error", error="프로젝트 등록부 확인 필요 · 직접 감시 중지")
+            if linked["error"] or result["state"] == "idle":
+                result.update(state=linked["state"], error=linked["error"])
+        return result
 
     @app.post("/api/index/refresh", status_code=202)
     def schedule(request: Request) -> dict[str, bool]:
@@ -443,6 +479,8 @@ def create_app(
     def locate(item: dict[str, Any]) -> tuple[Path, dict[str, Any]]:
         if item["id"] in catalog.bound:
             return catalog.bound[item["id"]]
+        if catalog.links and catalog.direct.get(item["id"]) is item:
+            return catalog.links.resolve(item), item
         if catalog.extra and item["id"] in catalog.incoming:
             return catalog.extra.root, item
         if live and profile:
@@ -450,6 +488,8 @@ def create_app(
         return root, item
 
     def registered(identifier: str) -> dict[str, Any]:
+        if identifier in catalog.direct:
+            return catalog.direct[identifier]
         if identifier in catalog.incoming:
             return catalog.incoming[identifier]
         return catalog.items[identifier]
