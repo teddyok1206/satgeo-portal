@@ -35,3 +35,7 @@ __pycache__/
 *.tmp
 
 /docs/*-review.md
+
+# Unpublished manuscripts and interrupted local saves
+frame.md
+.portal-frame-*

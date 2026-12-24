@@ -240,7 +240,7 @@ function Grid({rows}: {rows: string[][]}) {
   );
 }
 /** Display only a text subset of Markdown. Never insert producer HTML or follow URLs. */
-function inline(line: string) {
+function simpleInline(line: string) {
   return line
     .split(/(\*\*[^*]+\*\*|`[^`]+`)/)
     .map((word, i) =>
@@ -253,12 +253,35 @@ function inline(line: string) {
       ),
     );
 }
-function Markdown({text}: {text: string}) {
+export function Markdown({
+  text,
+  inline = simpleInline,
+  equation,
+}: {
+  text: string;
+  inline?: (line: string) => ReactNode;
+  equation?: (tex: string) => ReactNode;
+}) {
   const lines = text.split(/\r?\n/);
   const blocks = [];
+  const lastFence = equation ? lines.map((line) => line.trim()).lastIndexOf('$$') : -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.startsWith('```')) {
+    if (equation && line.trim() === '$$' && i < lastFence) {
+      const block = [];
+      while (++i < lines.length && lines[i].trim() !== '$$') block.push(lines[i]);
+      blocks.push(
+        <div key={i} className="paper-math">
+          {equation(block.join('\n'))}
+        </div>,
+      );
+    } else if (equation && /^\$\$.+\$\$$/.test(line.trim())) {
+      blocks.push(
+        <div key={i} className="paper-math">
+          {equation(line.trim().slice(2, -2))}
+        </div>,
+      );
+    } else if (line.startsWith('```')) {
       const code = [];
       while (++i < lines.length && !lines[i].startsWith('```')) code.push(lines[i]);
       blocks.push(<pre key={i}>{code.join('\n')}</pre>);
@@ -290,7 +313,11 @@ function Markdown({text}: {text: string}) {
         </div>,
       );
     } else if (/^#{1,6} /.test(line))
-      blocks.push(<h3 key={i}>{inline(line.replace(/^#+ /, ''))}</h3>);
+      blocks.push(
+        <h3 key={i} data-level={equation ? line.indexOf(' ') : undefined}>
+          {inline(line.replace(/^#+ /, ''))}
+        </h3>,
+      );
     else if (line.trim()) blocks.push(<p key={i}>{inline(line.replace(/^[-*] /, '• '))}</p>);
   }
   return <article className="markdown">{blocks}</article>;

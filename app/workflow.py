@@ -69,7 +69,7 @@ def initialize(
             path.name,
             "series.yaml" if series else "project.yaml",
             data,
-            guides=parent_identity is not None,
+            guides=not series,
         )
     return path.name
 

@@ -45,8 +45,10 @@ def test_exclusive_creation(links: Links) -> None:
         "project.yaml",
         "README.md",
         "AGENTS.md",
+        "frame.md",
         reservations.NAME,
     }
+    assert (path / "frame.md").read_bytes() == b""
     assert reservations.owners(path) == {}
     assert contract.read_record(path, "project.yaml")["status"] == "planned"
     before = {p: p.read_bytes() for p in path.iterdir()}
@@ -203,7 +205,9 @@ def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> Non
         lambda: (
             dict(
                 incoming="incoming",
-                project_access=dict(root=str(links.root), create=True, excluded=["held"]),
+                project_access=dict(
+                    root=str(links.root), create=True, excluded=["held"], edit_frames=True
+                ),
             ),
             None,
         ),
@@ -267,6 +271,38 @@ def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> Non
                 == 1
             )
             assert len(d["projects"]) == 2
+            frame_url = "/api/project-frames/new-lab"
+            viewing = {"X-Portal-Frame": "read"}
+            assert (await c.get(frame_url)).status_code == 403
+            assert (await c.get("/api/project-frames/held", headers=viewing)).status_code == 404
+            doc = await c.get(frame_url, headers=viewing)
+            assert doc.status_code == 200 and doc.json()["text"] == ""
+            assert (
+                await c.get(frame_url, headers={**viewing, "If-None-Match": doc.headers["etag"]})
+            ).status_code == 304
+            save = dict(
+                action="save-frame",
+                project_id="new-lab",
+                text="## Method\n\nSynthetic sample!",
+                revision=doc.json()["revision"],
+            )
+            confirm = {**headers, "X-Portal-Project": "save-frame"}
+            assert (await c.post(endpoint, json=save, headers=headers)).status_code == 400
+            assert (
+                await c.post(endpoint, json=save, headers={**confirm, "X-Project-Key": "invalid"})
+            ).status_code == 403
+            assert (
+                await c.post(
+                    endpoint, json=save, headers={**confirm, "Origin": "https://example.invalid"}
+                )
+            ).status_code == 403
+            assert (
+                await c.post(endpoint, json=dict(save, path="../readme"), headers=confirm)
+            ).status_code == 400
+            assert (await c.post(endpoint, json=save, headers=confirm)).status_code == 200
+            assert (await c.post(endpoint, json=save, headers=confirm)).status_code == 409
+            assert (await c.get(frame_url, headers=viewing)).json()["text"] == save["text"]
+            assert "Synthetic sample!" not in (await c.get("/api/catalog")).text
             item = d["experiments"][0]["artifacts"][0]
             url = "/api/artifacts/" + item["id"]
             assert (await c.get(url)).status_code == 200

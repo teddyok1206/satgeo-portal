@@ -2,7 +2,7 @@
 
 해당 프로젝트의 지침, 원장, 기존 ID와 쓰기 권한을 먼저 확인한다. 기존 실험을 이동하거나 표준 이름으로 바꿀 필요는 없다. 신규 실험은 [공통 규격](experiment-contract.md)으로 기록한다. 포털 서버와 색인이 없어도 YAML과 결과 파일만으로 실험을 만들 수 있다.
 
-[신규 프로젝트와 번호 자동 배정](agent-examples.md) · [실험 작업 절차](agent-workflow.md) · [연구 담당자용 프롬프트](agent-prompt.md)
+[프로젝트 원고 관리](project-frame.md) · [신규 프로젝트와 번호 자동 배정](agent-examples.md) · [실험 작업 절차](agent-workflow.md) · [연구 담당자용 프롬프트](agent-prompt.md)
 
 ## 격리된 연습
 

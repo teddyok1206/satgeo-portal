@@ -148,6 +148,10 @@ def test_blank_path_is_not_proof_of_first_use(project: Path) -> None:
     shutil.rmtree(project / "experiments")
     ledger.unlink()
     (project / "project.yaml").unlink()
+    # The producer now publishes the guides and an empty draft with each new project.
+    assert (project / "frame.md").read_bytes() == b""
+    for name in ("README.md", "AGENTS.md", "frame.md"):
+        (project / name).unlink()
     assert not list(project.iterdir())
     assert create(project) == 2
     assert cli("init-project", project, "--title", "Previously used") == 2

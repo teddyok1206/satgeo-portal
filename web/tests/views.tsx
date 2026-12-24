@@ -6,6 +6,21 @@ import {Compare} from '../src/compare.tsx';
 import {Graph} from '../src/graph.tsx';
 import {StoragePage} from '../src/storage.tsx';
 import {route} from '../src/model.ts';
+import {Paper} from '../src/frame.tsx';
+
+const markup = renderToStaticMarkup(
+  <Paper
+    text={
+      '# Title\n\n*Draft*\n\n## Abstract\n\n$x$\n\n## 1. Introduction\n\n## 2. Methods\n\n$$\ny=x\n$$\n![figure](https://example.invalid/image.png)\n[notes](notes.md)'
+    }
+  />,
+);
+assert.ok(
+  markup.includes('paper-math') &&
+    markup.includes('2. Methods') &&
+    markup.includes('<em>Draft</em>'),
+);
+assert.ok(!markup.includes('<img') && !markup.includes('href='));
 
 const unsafe = '<img src=x onerror="alert(1)">';
 const project = {
@@ -124,6 +139,14 @@ render(
   />,
   ['원본 직접 감시', '읽기 전용', '계획 중', '연구실 과제'],
 );
+render(
+  '#/projects/test-project?tab=frame',
+  <ProjectPage project={{...project, frame: true}} />,
+  ['논문 초안', 'frame.md', '프로젝트 섹션'],
+);
+render('#/projects/test-project?tab=frame', <ProjectPage project={project} />, [
+  '연결된 원고가 없습니다',
+]);
 delete catalog.project_links;
 render('#/experiments', <Experiments />, ['실험 목록', 'EX-001']);
 render(

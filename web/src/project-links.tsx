@@ -93,7 +93,7 @@ export function ProjectActions({project}: {project?: Project}) {
   const editing = action === 'create' || action === 'register';
   const notice =
     action === 'create'
-      ? '새 폴더에 project.yaml, 예약 원장, README.md와 AGENTS.md를 만들고 자동 감지를 켭니다.'
+      ? '새 폴더에 project.yaml, 빈 frame.md, 예약 원장, README.md와 AGENTS.md를 만들고 자동 감지를 켭니다.'
       : action === 'register'
         ? '이름이 같은 폴더만 읽기 전용으로 연결합니다. 기존 파일과 예약 원장을 변경하지 않습니다.'
         : action === 'resume'

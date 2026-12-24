@@ -2,7 +2,7 @@
 
 서버는 시작 시 이전 캐시의 내용에 의존하지 않고 색인을 한 번 다시 만든다. 이후 기본적으로 5초 간격으로 로컬 메타데이터를 조사한다. 공통 규격의 실험 폴더가 5,000개 이상이면 기본값은 20초로 늘어난다. 변경을 발견하면 0.5초 기다린 후 상태를 비교해 연속 쓰기를 묶는다. 폴더 최상단부터 재귀적으로 구독하는 대신 허용된 위치에서 파일 식별자·크기·변경 시각을 대조한다. 별도 데몬과 운영 시스템 접근 권한은 필요하지 않다.
 
-- `projects/<id>/project.yaml`, `series/<id>/series.yaml`, 프로젝트의 `publications.yaml`, 계층별 `view.yaml` 및 전용 오버레이
+- `projects/<id>/project.yaml`, `series/<id>/series.yaml`, 프로젝트의 `publications.yaml`, [원고](project-frame.md)의 파일 상태, 계층별 `view.yaml` 및 전용 오버레이
 - `experiments/<folder>/experiment.yaml`과 직속 `runs/<id>/run.yaml`, 각 선언 옆의 `config.yaml`·`config.yml`·`metrics.json`
 - 선언한 산출물 경로와 현재 로컬 어댑터가 이미 등록한 산출물의 파일 메타데이터. 누락된 공통 규격 파일이 나중에 생겨도 다시 확인한다.
 

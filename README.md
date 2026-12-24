@@ -2,6 +2,8 @@
 
 실험 기록과 기존 연구 앱을 한 화면에서 탐색하는 로컬 포털이다. 프로젝트가 보관하는 파일을 읽고 검색 가능한 색인을 다시 만든다. 연구 코드는 포털 없이 실행하고 결과를 보존할 수 있다.
 
+프로젝트의 [논문 초안](docs/project-frame.md)은 `frame.md` 한 파일로 유지한다. 프로젝트 화면에서 같은 원고를 열고 변경 내용을 확인한다. 연구 에이전트가 실험 기록과 원고를 갱신하는 절차는 [시작 안내](docs/agent-quickstart.md)를 따른다.
+
 ## 일상용 기준선 · GUI Pass 01
 
 [고정 기준과 복원 절차](docs/baseline-gui-pass-01.md) · [설치](docs/installation.md) · [업데이트와 복귀](docs/updating.md)

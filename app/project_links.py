@@ -11,7 +11,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import adapters, contract, discovery, management, safe, settings, workflow
+from app import adapters, contract, discovery, frames, management, safe, settings, workflow
 
 Record = dict[str, Any]
 ENDPOINT = "/api/project-links"
@@ -21,6 +21,7 @@ ACTIONS = {
     "pause": "직접 감시 중지",
     "resume": "직접 감시 재개",
     "remove": "프로젝트 연결 해제",
+    "save-frame": "논문 초안 저장",
 }
 LIMIT = 200
 
@@ -58,7 +59,11 @@ def _confirm(action: str, pid: str) -> bool:
             "/usr/bin/osascript",
             "-e",
             script,
-            f"{ACTIONS[action]} · projects/{pid}\n원본 삭제나 실험 실행은 허용되지 않습니다.",
+            (
+                f"논문 초안 저장 · projects/{pid}/frame.md\n현재 원고를 편집한 내용으로 교체합니다."
+                if action == "save-frame"
+                else f"{ACTIONS[action]} · projects/{pid}\n원본 삭제나 실험 실행은 허용되지 않습니다."
+            ),
         ],
         timeout=50,
         capture_output=True,
@@ -71,7 +76,14 @@ class Links:
     """Monitor approved children only. A replacement folder needs fresh approval."""
 
     def __init__(self, config: Record, local: Path):
-        if not isinstance(config, dict) or config.keys() - {"root", "excluded", "create", "only"}:
+        if not isinstance(config, dict) or config.keys() - {
+            "root",
+            "excluded",
+            "create",
+            "only",
+            "frame_folders",
+            "edit_frames",
+        }:
             raise ValueError("Invalid workspace policy")
         self.root = settings.local_root(config["root"])
         if self.root == settings.ROOT or self.root.is_relative_to(settings.PORTAL):
@@ -91,6 +103,16 @@ class Links:
             isinstance(word, str) and re.fullmatch("[a-z0-9]+", word) for word in self.denied
         ):
             raise ValueError("Invalid project exclusions")
+        self.frames_enabled = "frame_folders" in config or config.get("edit_frames") is True
+        self.frame_folders = config.get("frame_folders", {})
+        if not isinstance(self.frame_folders, dict) or any(
+            not isinstance(pid, str) or type(ino) is not int or ino <= 0
+            for pid, ino in self.frame_folders.items()
+        ):
+            raise ValueError("Invalid manuscript policy")
+        for pid in self.frame_folders:
+            self.check_id(pid)
+        self.edit_frames = config.get("edit_frames") is True
         self.create = config.get("create") is True
         self.watcher = discovery.Watcher(self.root, local / "catalog-project-links.json")
         self.watcher.engine.scope = self.active
@@ -256,6 +278,25 @@ class Links:
                 raise
         self.watcher.request()
 
+    def manuscript(self, pid: str) -> tuple[Path, tuple[int, int]]:
+        """Grant access to one filename independently of experiment discovery."""
+        self.check_id(pid)
+        if not self.frames_enabled or _identity(self.parent) != self.identity:
+            raise ValueError("Missing manuscript policy or changed project root")
+        row = self.records().get(pid)
+        inode = self.frame_folders.get(pid)
+        if row is not None:
+            if not self.matches(pid, row) or (inode and inode != row["inode"]):
+                raise ValueError("Inactive or replaced project")
+            inode = row["inode"]
+        if not inode:
+            raise ValueError("No manuscript grant")
+        return self.parent / pid, (self.identity[0], inode)
+
+    def _save_frame(self, command: frames.Save) -> Record:
+        with management.locked(self.folder, "registry"):
+            return dict(frames.save(*self.manuscript(command.project_id), command), editable=True)
+
     def public(self) -> Record:
         """Expose no absolute paths, device numbers or other project locations."""
         status = self.watcher.status()
@@ -280,26 +321,42 @@ class Links:
         @app.post(ENDPOINT)
         async def apply(request: Request) -> Record:
             headers = request.headers
+            writing = headers.getlist("x-portal-project") == ["save-frame"]
+            if writing and not self.edit_frames:
+                raise HTTPException(403, "읽기 전용 원고입니다.")
             if (
                 headers.getlist("origin") != [origin]
                 or headers.getlist("host") != [origin[7:]]
                 or headers.getlist("sec-fetch-site") != ["same-origin"]
-                or headers.getlist("x-portal-project") != ["confirm"]
+                or (not writing and headers.getlist("x-portal-project") != ["confirm"])
                 or headers.getlist("content-type") != ["application/json"]
                 or "transfer-encoding" in headers
                 or request.url.query
                 or self.dialog.locked()
-                or not re.fullmatch("[1-9][0-9]{0,3}", headers.get("content-length", ""))
-                or int(headers["content-length"]) > 2048
+                or not re.fullmatch("[1-9][0-9]{0,6}", headers.get("content-length", ""))
+                or int(headers["content-length"]) > (2 * frames.LIMIT if writing else 2048)
             ):
                 raise HTTPException(403, "프로젝트 요청 출처를 확인하세요.")
             try:
-                command = Change.model_validate_json(await request.body())
+                body = await request.body()
+                command = (
+                    frames.Save.model_validate_json(body)
+                    if writing
+                    else Change.model_validate_json(body)
+                )
                 self.check_id(command.project_id)
             except (ValidationError, management.Denied, ValueError):
                 raise HTTPException(400, "보호된 범위 또는 잘못된 프로젝트 정보입니다.") from None
             async with self.dialog:
                 try:
+                    if isinstance(command, frames.Save):
+                        catalog.refresh()
+                        if not any(
+                            p["id"] == command.project_id and p.get("frame")
+                            for p in catalog.data["projects"]
+                        ):
+                            raise HTTPException(404, "연결되지 않은 원고입니다.")
+                        self.manuscript(command.project_id)
                     keys = headers.getlist("x-project-key")
                     if keys:
                         ok = len(keys) == 1 and management.authorized(
@@ -313,6 +370,8 @@ class Links:
                             "Mac에서 승인하거나 ./portal project-key로 발급한 코드를 입력하세요.",
                         )
                     catalog.refresh()
+                    if isinstance(command, frames.Save):
+                        return await asyncio.to_thread(self._save_frame, command)
                     known = {p["id"].casefold() for p in catalog.data["projects"]}
                     await asyncio.to_thread(self.edit, command, known)
                     return self.public()

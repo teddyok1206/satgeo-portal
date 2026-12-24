@@ -1,0 +1,159 @@
+.project-paper > header,
+.paper-editor header {
+  gap: var(--space-2);
+  color: var(--soft);
+}
+.project-paper > header {
+  min-height: var(--control-height);
+  margin: var(--space-4) 0;
+}
+.project-paper time,
+.project-paper small,
+.paper-editor details {
+  font-size: var(--label-size);
+  color: var(--soft);
+}
+.project-paper header button:first-of-type,
+.paper-editor header button {
+  margin-left: auto;
+}
+.paper-empty {
+  max-width: 720px;
+  margin: var(--space-12) auto;
+  padding: var(--space-4) 0;
+  border-top: var(--stroke);
+  color: var(--soft);
+}
+.paper-empty h2 {
+  font-size: var(--section-size);
+  color: var(--text);
+}
+.paper-empty p {
+  margin: var(--space-2) 0;
+  line-height: 1.7;
+}
+.paper {
+  max-width: 78ch;
+  margin: var(--space-6) auto;
+  overflow-wrap: anywhere;
+}
+.paper nav {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  border-bottom: var(--stroke);
+  padding-bottom: var(--space-2);
+}
+.paper nav button {
+  max-width: 26ch;
+  overflow: hidden;
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-overflow: ellipsis;
+}
+.paper .markdown p {
+  line-height: 1.84;
+  margin: var(--space-3) 0;
+}
+.paper .markdown h3 {
+  border: none;
+  scroll-margin-top: var(--space-6);
+  margin: var(--space-8) 0 var(--space-2);
+}
+.project-paper pre,
+.paper-editor pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.paper-editor {
+  width: min(920px, 94vw);
+  background: var(--toolbar);
+  border-radius: var(--radius-panel);
+  padding: var(--space-6);
+}
+.paper-editor[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: min(820px, 92vh);
+  max-height: 94vh;
+}
+.paper-work {
+  min-height: 120px;
+  flex: 1;
+  overflow: auto;
+}
+.paper-work textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  background: var(--canvas);
+  color: var(--text);
+  font: 14px/1.8 var(--mono);
+  padding: var(--space-4);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+}
+.paper-work textarea:focus-visible {
+  outline: var(--ring);
+  outline-offset: -2px;
+}
+.paper-editor details {
+  margin-right: auto;
+}
+.paper-editor summary {
+  cursor: pointer;
+}
+.paper-editor label {
+  display: block;
+  margin-top: var(--space-2);
+}
+.paper-editor input {
+  background: var(--canvas);
+  padding: var(--space-1);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius);
+}
+.paper-editor button[aria-pressed='true'],
+.project-paper button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--selected);
+  border-color: var(--accent);
+}
+.project-paper [role='alert'],
+.paper-editor [role='alert'] {
+  color: var(--bad);
+  margin: 0;
+}
+.paper-toc {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--soft);
+  font-size: var(--control-size);
+}
+.paper-toc select {
+  flex: 1;
+  min-width: 0;
+}
+.paper h3[data-level='1'] {
+  font-size: var(--title-size);
+  line-height: 1.45;
+}
+.paper h3[data-level='2'] {
+  font-size: 18px;
+}
+.paper-reference {
+  text-decoration: underline dotted var(--dim);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.paper-math {
+  margin: var(--space-4) 0;
+  overflow-x: auto;
+  padding: var(--space-2) 0;
+}
+.paper .equation {
+  font-size: 1.08em;
+  color: var(--bright);
+}

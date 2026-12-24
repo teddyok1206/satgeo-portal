@@ -1,4 +1,5 @@
 export type Project = {
+  frame?: boolean;
   direct?: boolean;
   status?: string;
   project_type?: string;

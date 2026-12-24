@@ -35,16 +35,22 @@ def _publish(
     """Publish validated bytes without exposing a partially initialized folder."""
     files = {name: contract.encode_record(record, name)}
     if name == "project.yaml":
+        files["frame.md"] = b""
         if guides:
             files["README.md"] = (
                 f"# {record['title']}\n\n"
                 "## 연구 계획\n\n계획 중 · 연구 목표와 개발 환경은 미정입니다.\n\n"
+                "## 논문 초안\n\n[frame.md](frame.md)에 확인된 내용을 기록합니다.\n\n"
                 "## 다음 단계\n\n연구 범위와 입력 자료를 확인한 뒤 실험 계획을 작성합니다.\n"
             ).encode()
             files["AGENTS.md"] = (
                 "# 연구 작업 지침\n\n"
                 "- 상위 지침과 연구 원본을 보존하고 미확인 목표·수치·결과를 만들지 않는다.\n"
                 "- 코드와 입력 자료, 결과를 구분하고 입력 출처·버전·환경·조건을 기록한다.\n"
+                "- 작업 전 frame.md를 읽고 연구가 진전되면 Abstract, Introduction, Method 중 관련 절을 갱신한다.\n"
+                "- 기존 절 번호·도식·부록·인용을 보존하고 방법 변경 시 원장과 도식의 일치 여부를 확인한다.\n"
+                "- 계획과 수행을 구분한다. 수치와 인용에 근거를 연결하고 미확인 내용은 비워 둔다.\n"
+                "- 원고는 수정 직전에 다시 읽는다. 동시 편집을 덮어쓰거나 미공개 원고를 외부에 게시하지 않는다.\n"
                 "- Producer CLI로만 발번한다. 예약 원장을 직접 편집하거나 초기화하지 않는다.\n"
                 "- experiment.yaml과 runs/<id>/run.yaml에 실패와 중단을 포함한 실행을 기록한다.\n"
                 "- 지표의 단위·평가 조건과 산출물 ID·상대 경로를 등록하고 완료 전 검증한다.\n"

@@ -50,6 +50,7 @@ import {
   Viewer,
   usePortal,
 } from './ui.tsx';
+import {ProjectFrame} from './frame.tsx';
 import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
@@ -154,7 +155,7 @@ export function Overview() {
   );
 }
 export function ProjectPage({project}: {project?: Project}) {
-  const {catalog, route} = usePortal();
+  const {route} = usePortal();
   if (!project)
     return route.id ? (
       <Empty>등록되지 않은 프로젝트입니다.</Empty>
@@ -164,12 +165,7 @@ export function ProjectPage({project}: {project?: Project}) {
         <ProjectsList />
       </>
     );
-  const list = catalog.experiments.filter((e) => e.project_id === project.id);
-  const related = projectNodes(catalog.graph, project.id).filter((n) =>
-    ['code', 'dataset', 'funded_project', 'manuscript', 'publication', 'system'].includes(
-      n.kind,
-    ),
-  );
+  const frame = route.query.get('tab') === 'frame';
   return (
     <>
       <Head
@@ -182,6 +178,38 @@ export function ProjectPage({project}: {project?: Project}) {
       >
         {project.title}
       </Head>
+      {project.frame && (
+        <Tabs
+          label="프로젝트 섹션"
+          selected={frame ? 'frame' : 'overview'}
+          items={[
+            ['overview', '개요'],
+            ['frame', '논문 초안'],
+          ]}
+        />
+      )}
+      {frame ? (
+        project.frame ? (
+          <ProjectFrame key={project.id} project={project} />
+        ) : (
+          <Empty>연결된 원고가 없습니다. 프로젝트 연결 상태를 확인하세요.</Empty>
+        )
+      ) : (
+        <ProjectOverview project={project} />
+      )}
+    </>
+  );
+}
+function ProjectOverview({project}: {project: Project}) {
+  const {catalog} = usePortal();
+  const list = catalog.experiments.filter((e) => e.project_id === project.id);
+  const related = projectNodes(catalog.graph, project.id).filter((n) =>
+    ['code', 'dataset', 'funded_project', 'manuscript', 'publication', 'system'].includes(
+      n.kind,
+    ),
+  );
+  return (
+    <>
       <code className="filepath">{project.path}</code>
       {project.direct && (
         <div className="row wrap subtle" data-direct-project="">

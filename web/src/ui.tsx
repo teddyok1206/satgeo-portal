@@ -452,7 +452,15 @@ export function Modal({
   );
 }
 
-export function Tabs({items, selected}: {items: [string, string][]; selected: string}) {
+export function Tabs({
+  items,
+  selected,
+  label = '실험 섹션',
+}: {
+  items: [string, string][];
+  selected: string;
+  label?: string;
+}) {
   const {route} = usePortal();
   const indicator = useIndicator(selected);
   useEffect(() => {
@@ -471,7 +479,7 @@ export function Tabs({items, selected}: {items: [string, string][]; selected: st
       ref={indicator}
       onKeyDown={(e) => moveFocus(e, 'a')}
       className="tabs experiment-tabs"
-      aria-label="실험 섹션"
+      aria-label={label}
     >
       {items.map(([id, label]) => (
         <a

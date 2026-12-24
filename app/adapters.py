@@ -75,6 +75,12 @@ def projects(
     for item in results:
         folder = root / item["path"]
         item["title"] = _label(folder, "project.yaml", item["id"], issues)
+        if selected is None:
+            try:
+                safe.file_info(folder, "frame.md")
+                item["frame"] = True
+            except (OSError, ValueError):
+                pass
         if selected is not None:
             item["direct"] = True
             try:

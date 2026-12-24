@@ -21,6 +21,7 @@ from app import (
     artifacts,
     browse,
     index,
+    management,
     observation,
     operations,
     project_links,
@@ -29,6 +30,7 @@ from app import (
     science,
     supplement,
 )
+from app import frames as manuscripts
 from app.monitor import Monitor
 
 HOST = "127.0.0.1"
@@ -71,6 +73,18 @@ class Catalog:
         self._combine(self.baseline)
 
     def _combine(self, data: dict[str, Any]) -> None:
+        if self.links:
+            data = dict(
+                data,
+                projects=[
+                    dict(
+                        p,
+                        frame=self.links.frames_enabled
+                        and bool(p.get("direct") or p["id"] in self.links.frame_folders),
+                    )
+                    for p in data["projects"]
+                ],
+            )
         self.data = data
         self.raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
         self.summary = (
@@ -423,6 +437,39 @@ def create_app(
                 "X-Portal-Workspace": hashlib.sha256(str(catalog.cache).encode()).hexdigest()[:16]
             },
         )
+
+    @app.get("/api/project-frames/{pid}")
+    def manuscript(pid: str, request: Request) -> Response:
+        """Resolve by catalog ID. Never include private text in catalog responses."""
+        catalog.refresh()
+        if request.headers.get("x-portal-frame") != "read" or request.url.query:
+            raise HTTPException(403, "잘못된 원고 요청입니다.")
+        if not any(p["id"] == pid and p.get("frame") for p in catalog.data["projects"]):
+            raise HTTPException(404, "연결되지 않은 원고입니다.")
+        try:
+            editable = False
+            if catalog.links:
+                data = manuscripts.read(*catalog.links.manuscript(pid))
+                editable = catalog.links.edit_frames
+            elif not readonly and not installed and len(safe.parts(pid)) == 1:
+                path = root / "projects" / pid
+                with safe.directory(path) as fd:
+                    info = os.fstat(fd)
+                    if info.st_dev != root.stat().st_dev:
+                        raise ValueError("Different volume")
+                data = manuscripts.read(path, (info.st_dev, info.st_ino))
+            else:
+                raise ValueError("Unavailable profile")
+        except management.Denied as exc:
+            raise HTTPException(409, str(exc)) from None
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise HTTPException(
+                404, "frame.md의 위치, 권한, UTF-8 인코딩과 크기를 확인하세요."
+            ) from None
+        etag = '"' + data["revision"] + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return JSONResponse(dict(data, editable=editable), headers={"ETag": etag})
 
     @app.get("/api/index")
     def index_status() -> dict[str, Any]:

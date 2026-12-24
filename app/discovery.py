@@ -139,7 +139,7 @@ def _project(sample: Sample, root: Path, name: str, *, overlay: bool = False) ->
         sample.context["overlay/" + name] = tuple(views)
         return
     sample.context[prefix] = _fixed(
-        directory, ("project.yaml", "publications.yaml", "experiment-reservations.json")
+        directory, ("project.yaml", "publications.yaml", "experiment-reservations.json", "frame.md")
     )
     inherited = tuple(views), sample.context.get("overlay/" + name)
     sample.context[prefix + "/views"] = inherited
