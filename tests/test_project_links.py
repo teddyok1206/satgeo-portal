@@ -410,3 +410,80 @@ def test_new_project_producer_roundtrip(links: Links) -> None:
     assert snapshot["experiments"][0]["key"] == "fresh/OBS-001"
     assert snapshot["experiments"][0]["experiment_uid"] == reservations.owners(path)["obs-001"]
     assert not snapshot["issues"]
+
+
+def test_migration_approves_one_folder_not_its_namespace(links: Links) -> None:
+    """Permit reading a reviewed replacement, never creating or reusing it."""
+    from app import workflow
+
+    pid = "held-reviewed"
+    path = links.parent / pid
+    workflow.initialize(path, "Reviewed", False)
+    settings = dict(
+        root=str(links.root),
+        excluded=["held"],
+        create=True,
+        migrated_projects={pid: path.stat().st_ino},
+        edit_frames=True,
+    )
+    live = Links(settings, links.folder.parent)
+    with pytest.raises(management.Denied):
+        live.edit(Change(action="create", project_id=pid, title="No"), set())
+    live.edit(Change(action="register", project_id=pid), {pid})
+    assert live.active() == (pid,)
+    with pytest.raises(ValueError):
+        live.manuscript(pid)
+    with patch("app.safe.directory", side_effect=AssertionError), pytest.raises(management.Denied):
+        live.inspect("held-other")
+    with pytest.raises(ValueError):
+        Links(dict(settings, frame_folders=settings["migrated_projects"]), links.folder.parent)
+    path.rename(links.parent / "old")
+    workflow.initialize(path, "Wrong", False)
+    assert not live.active()
+    live.edit(Change(action="remove", project_id=pid), set())
+    with pytest.raises(ValueError):
+        live.edit(Change(action="register", project_id=pid), set())
+
+
+def test_migration_preserves_frozen_graph_and_conflict_checks() -> None:
+    """The in-memory transition is scoped; old handles must not leak back."""
+    previous = dict(key="lab/A", project_id="lab")
+    unrelated = dict(key="other/B", project_id="other")
+    label = dict(id="project:lab", project_id="lab", kind="project")
+    node = dict(id="experiment:lab/A", project_id="lab", kind="experiment")
+    edge = dict(source=node["id"], target=label["id"], type="included_in")
+    snapshot = dict(
+        indexed_at="a",
+        experiments=[previous, unrelated],
+        issues=[],
+        projects=[dict(id="lab", series=[])],
+        publications=[],
+        graph=dict(nodes=[label, node], edges=[edge]),
+    )
+    saved = json.dumps(snapshot)
+    baseline = supplement.retire(snapshot, {"lab"})
+    assert baseline["experiments"] == [unrelated] and baseline["graph"] == dict(
+        nodes=[label], edges=[]
+    )
+    fresh = dict(snapshot, indexed_at="b", experiments=[dict(previous, runs=[], artifacts=[])])
+    live, _ = supplement.direct(baseline, fresh)
+    assert [e["key"] for e in live["experiments"]] == ["lab/A", "other/B"]
+    assert live["graph"] == snapshot["graph"]
+    assert supplement.direct(snapshot, fresh)[0]["issues"]
+    assert json.dumps(snapshot) == saved
+
+
+def test_imported_bookmarks_require_pinned_revision() -> None:
+    item = dict(id="current")
+    exp = dict(
+        key="lab/A", project_id="lab", artifacts=[item], runs=[dict(run_id="r1", artifacts=[item])]
+    )
+    fresh = dict(experiments=[exp])
+    view = dict(artifact="current", former_artifact="old")
+    groups = [dict(entries=[dict(key="lab/A", views=[view])])]
+    record = supplement.bookmarks(fresh, {"lab": 1}, groups)["experiments"][0]
+    assert record["artifacts"][0]["former_id"] == "old"
+    assert "former_id" not in record["runs"][0]["artifacts"][0]
+    assert "former_id" not in item
+    item["id"] = "changed"
+    assert supplement.bookmarks(fresh, {"lab": 1}, groups) == fresh

@@ -429,7 +429,7 @@ export function Browser({exp, run}: {exp: Experiment; run?: Run}) {
       scope: item.scope ? 'run' : 'common',
     });
   const types = [...new Set(all.map((a) => a.kind))];
-  if ((id && file?.id !== id) || (filter && !file))
+  if ((id && file?.id !== id && file?.former_id !== id) || (filter && !file))
     return (
       <Empty>
         선택한 파일을 현재 색인에서 찾을 수 없습니다. 변경된 결과인지 다시 확인하세요.{' '}

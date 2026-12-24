@@ -5,6 +5,53 @@ from typing import Any
 Record = dict[str, Any]
 
 
+def retire(base: Record, projects: set[str]) -> Record:
+    """Exclude superseded rows in memory without altering the recovery snapshot.
+
+    Keep the project label, not historical experiment ownership. An absent
+    live source must never resurrect retired results or publication evidence.
+    """
+    if not projects:
+        return base
+    graph = base["graph"]
+    removed = {
+        n["id"]
+        for n in graph["nodes"]
+        if n.get("project_id") in projects and n["kind"] != "project"
+    }
+    return dict(
+        base,
+        experiments=[e for e in base["experiments"] if e["project_id"] not in projects],
+        publications=[p for p in base["publications"] if p.get("project_id") not in projects],
+        graph=dict(
+            nodes=[n for n in graph["nodes"] if n["id"] not in removed],
+            edges=[e for e in graph["edges"] if not {e["source"], e["target"]} & removed],
+        ),
+    )
+
+
+def bookmarks(fresh: Record, migrated: dict[str, int], collections: list[Record]) -> Record:
+    """Resolve previous common-file links only for a sealed exact revision."""
+    pairs = {
+        (entry["key"], view["artifact"]): view["former_artifact"]
+        for group in collections
+        for entry in group["entries"]
+        if "key" in entry
+        for view in entry["views"]
+        if view.get("former_artifact") and view.get("artifact")
+    }
+    rows = []
+    for exp in fresh["experiments"]:
+        if exp["project_id"] in migrated:
+            files = []
+            for item in exp["artifacts"]:
+                previous = pairs.get((exp["key"], item["id"]))
+                files.append(dict(item, former_id=previous) if previous else item)
+            exp = dict(exp, artifacts=files)
+        rows.append(exp)
+    return dict(fresh, experiments=rows)
+
+
 def merge(base: Record, fresh: Record) -> Record:
     """Keep the frozen workspace authoritative on identifier collisions.
 

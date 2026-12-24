@@ -17,6 +17,7 @@ export type Metric = {
   direction?: 'min' | 'max';
 };
 export type Artifact = {
+  former_id?: string;
   id: string;
   title: string;
   path: string;
@@ -283,6 +284,11 @@ export function browserFiles(exp: Experiment, run: Run | undefined, query: URLSe
   let index = id
     ? entries.findIndex((item) => item.file.id === id && item.scope === owner)
     : 0;
+  // Only a signed, revision-bound migration can alias a common artifact.
+  if (id && index < 0 && (common || !query.has('scope'))) {
+    const aliases = entries.filter((item) => !item.scope && item.file.former_id === id);
+    if (aliases.length === 1) index = entries.indexOf(aliases[0]);
+  }
   // Old links may specify a run as a list filter only.
   if (index < 0 && query.has('run') && !query.has('scope'))
     index = entries.findIndex((item) => item.file.id === id);

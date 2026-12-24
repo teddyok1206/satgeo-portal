@@ -30,3 +30,15 @@ test('unscoped graph references with ambiguous producers stay unresolved', () =>
   assert.equal(query.get('run'), null);
   assert.equal(browserFiles(exp, runs[1], query).selected, undefined);
 });
+
+test('a signed previous revision selects only one matching common result', () => {
+  const f = {id: 'current', former_id: 'old'};
+  const exp = {artifacts: [f]};
+  const run = {run_id: 'r1', artifacts: []};
+  const selection = (suffix) =>
+    browserFiles(exp, run, new URLSearchParams('artifact=old' + suffix)).selected;
+  assert.equal(selection('').file.id, 'current');
+  assert.equal(selection('&scope=run&run=r1'), undefined);
+  exp.artifacts.push({id: 'another', former_id: 'old'});
+  assert.equal(selection(''), undefined);
+});

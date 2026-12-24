@@ -64,6 +64,15 @@ class Catalog:
     def attach(self, collections: dict[str, science.Collection], extra: "Catalog | None") -> None:
         """Add presentation declarations without changing the pinned index."""
         self.baseline = dict(self.data, collections=[c.navigation() for c in collections.values()])
+        if self.links and self.links.migrated:
+            self.baseline = supplement.retire(self.baseline, set(self.links.migrated))
+            self.items = {
+                a["id"]: a
+                for exp in self.baseline["experiments"]
+                for result in [exp, *exp["runs"]]
+                for a in result["artifacts"]
+                if a["preview"] != "metadata"
+            }
         for c in collections.values():
             # A missing or invalid opt-in registry must not trigger a legacy source scan.
             self.bound.update(c.connect(self.baseline, lazy=True))
@@ -80,6 +89,7 @@ class Catalog:
                     dict(
                         p,
                         frame=self.links.frames_enabled
+                        and p["id"] not in self.links.migrated
                         and bool(p.get("direct") or p["id"] in self.links.frame_folders),
                     )
                     for p in data["projects"]
@@ -105,11 +115,27 @@ class Catalog:
                     direct = self.links.watcher.engine.latest if self.links else None
                     stamp = direct["indexed_at"] if direct else None
                     if self.extra.version != self.version or self.linked_at != stamp:
-                        merged = supplement.merge(self.baseline, self.extra.data)
-                        self.incoming = self.extra.items if "snapshot_at" in merged else {}
+                        extra = self.extra.data
+                        if self.links and self.links.migrated:
+                            extra = supplement.retire(extra, set(self.links.migrated))
+                        merged = supplement.merge(self.baseline, extra)
+                        self.incoming = (
+                            {
+                                a["id"]: a
+                                for exp in extra["experiments"]
+                                for result in [exp, *exp["runs"]]
+                                for a in result["artifacts"]
+                            }
+                            if "snapshot_at" in merged
+                            else {}
+                        )
                         if self.links:
                             merged["project_links"] = True
                         if direct:
+                            if self.links and self.links.migrated:
+                                direct = supplement.bookmarks(
+                                    direct, self.links.migrated, merged["collections"]
+                                )
                             merged, self.direct = supplement.direct(merged, direct)
                         self.linked_at = stamp
                         self._combine(merged)

@@ -83,6 +83,7 @@ class Links:
             "only",
             "frame_folders",
             "edit_frames",
+            "migrated_projects",
         }:
             raise ValueError("Invalid workspace policy")
         self.root = settings.local_root(config["root"])
@@ -103,6 +104,19 @@ class Links:
             isinstance(word, str) and re.fullmatch("[a-z0-9]+", word) for word in self.denied
         ):
             raise ValueError("Invalid project exclusions")
+        # Exact folder identities for formerly frozen projects. They can be
+        # monitored only, never created or edited through this exception.
+        self.migrated: dict[str, int] = config.get("migrated_projects", {})
+        if not isinstance(self.migrated, dict) or any(
+            not isinstance(pid, str)
+            or type(ino) is not int
+            or ino <= 0
+            or not any(word in pid.replace("-", "") for word in self.denied)
+            for pid, ino in self.migrated.items()
+        ):
+            raise ValueError("Invalid migrated project identity")
+        for pid in self.migrated:
+            self.check_id(pid)
         self.frames_enabled = "frame_folders" in config or config.get("edit_frames") is True
         self.frame_folders = config.get("frame_folders", {})
         if not isinstance(self.frame_folders, dict) or any(
@@ -110,6 +124,8 @@ class Links:
             for pid, ino in self.frame_folders.items()
         ):
             raise ValueError("Invalid manuscript policy")
+        if self.frame_folders.keys() & self.migrated.keys():
+            raise ValueError("Conflicting project and manuscript grants")
         for pid in self.frame_folders:
             self.check_id(pid)
         self.edit_frames = config.get("edit_frames") is True
@@ -126,7 +142,10 @@ class Links:
             (self.only is not None and pid not in self.only)
             or not workflow.PROJECT.fullmatch(pid)
             or len(pid) > 96
-            or any(token in pid.replace("-", "") for token in self.denied)
+            or (
+                pid not in self.migrated
+                and any(token in pid.replace("-", "") for token in self.denied)
+            )
             or not contract.visible(pid)
             or safe.redact(pid) != pid
             or safe.BLOCKED.search(pid)
@@ -164,11 +183,15 @@ class Links:
             raise ValueError("Project root changed")
         path = self.parent / pid
         dev, ino = _identity(path)
+        if pid in self.migrated and self.migrated[pid] != ino:
+            raise ValueError("Migrated folder changed")
         if dev != self.identity[0]:
             raise ValueError("Volume changed")
         try:
             meta = contract.read_record(path, "project.yaml")
         except FileNotFoundError:
+            if pid in self.migrated:
+                raise ValueError("Missing migrated project declaration") from None
             return dict(inode=ino, declared=False, enabled=True)
         title = meta.get("title")
         if (
@@ -229,7 +252,7 @@ class Links:
                     raise management.Denied("이미 등록됐거나 등록 한도에 도달했습니다.")
                 if action == "create":
                     title = request.title.strip()
-                    if not self.create or pid in known:
+                    if not self.create or pid in known or pid in self.migrated:
                         raise management.Denied("생성이 허용되지 않거나 이미 등록된 ID입니다.")
                     if (
                         not title
@@ -281,7 +304,11 @@ class Links:
     def manuscript(self, pid: str) -> tuple[Path, tuple[int, int]]:
         """Grant access to one filename independently of experiment discovery."""
         self.check_id(pid)
-        if not self.frames_enabled or _identity(self.parent) != self.identity:
+        if (
+            pid in self.migrated
+            or not self.frames_enabled
+            or _identity(self.parent) != self.identity
+        ):
             raise ValueError("Missing manuscript policy or changed project root")
         row = self.records().get(pid)
         inode = self.frame_folders.get(pid)
