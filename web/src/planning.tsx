@@ -187,7 +187,10 @@ export function ProjectPlanning({project}: {project: Project}) {
       const headers: Record<string, string> = {'X-Portal-Planning': 'read'};
       if (!force && etag.current) headers['If-None-Match'] = etag.current;
       const res = await fetch(endpoint(project.id), {headers, cache: 'no-store'});
-      if (res.status === 304) return;
+      if (res.status === 304) {
+        setError('');
+        return;
+      }
       if (!res.ok) {
         setError('기획 파일을 읽을 수 없습니다.');
         return;
@@ -221,7 +224,17 @@ export function ProjectPlanning({project}: {project: Project}) {
         {headers: {'X-Portal-Planning': 'read'}, cache: 'no-store'},
       );
       if (!res.ok) {
-        setDocError('문서를 열 수 없습니다.');
+        let message = '문서를 열 수 없습니다.';
+        try {
+          const payload = (await res.json()) as {detail?: unknown};
+          if (typeof payload.detail === 'string' && payload.detail.trim()) {
+            message = payload.detail;
+          }
+        } catch {
+          // Keep default error message when body is not JSON.
+        }
+        setDoc(null);
+        setDocError(message);
         return;
       }
       setDoc((await res.json()) as DocumentContent);
@@ -232,7 +245,16 @@ export function ProjectPlanning({project}: {project: Project}) {
     }
   }
 
-  if (error) return <Empty>{error}</Empty>;
+  if (error)
+    return (
+      <div className="planning-error" data-planning-error="">
+        <Empty>{error}</Empty>
+        <button className="button" onClick={() => void refresh(true)}>
+          <RefreshCw />
+          다시 시도
+        </button>
+      </div>
+    );
   if (!data) return <p className="subtle">기획 자료를 불러오는 중…</p>;
 
   const products = data.items.filter((i) => i.type === 'product');

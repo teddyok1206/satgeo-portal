@@ -22,6 +22,11 @@ FINGERPRINT_VERSION = 1
 DOC_LIMIT = 512 * 1024
 PREVIEW_TYPES = {".md", ".txt", ".csv", ".json", ".yaml", ".yml"}
 DOCUMENT_SUFFIXES = safe.SUFFIXES | {".pptx", ".ppt", ".docx", ".xlsx", ".key", ".odp", ".odt"}
+SIGNED_URL = re.compile(
+    r"https?://[^\s]*[?&](?:x-amz-signature|x-amz-security-token|x-amz-credential|"
+    r"x-goog-signature|x-goog-credential|signature|sig|policy|key-pair-id|sas)=",
+    re.I,
+)
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas/planning.schema.json"
 VALIDATOR = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
 
@@ -400,6 +405,25 @@ def read_document(folder: Path, doc_id: str) -> Record:
     if b"\x00" in raw:
         return {**meta, "previewable": False, "note": "미리보기 없음", "text": None}
     text = raw.decode("utf-8")
-    if safe.redact(text) != text:
-        raise ValueError("민감 정보 패턴이 감지됐습니다.")
+    signed_lines: list[int] = []
+    sensitive_lines: list[int] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        if SIGNED_URL.search(line):
+            signed_lines.append(idx)
+        elif safe.redact(line) != line:
+            sensitive_lines.append(idx)
+    if signed_lines or sensitive_lines or safe.redact(text) != text:
+        lines = sorted(set(signed_lines + sensitive_lines))
+        loc = (
+            f" (줄 {', '.join(str(n) for n in lines[:5])}{' 등' if len(lines) > 5 else ''})"
+            if lines
+            else ""
+        )
+        if signed_lines:
+            raise ValueError(
+                f"서명된 URL 또는 민감 정보 패턴이 감지되어 문서를 차단했습니다{loc}. 걸린 값은 표시하지 않습니다."
+            )
+        raise ValueError(
+            f"민감 정보 또는 개인 경로 패턴이 감지되어 문서를 차단했습니다{loc}. 걸린 값은 표시하지 않습니다."
+        )
     return {**meta, "text": text}

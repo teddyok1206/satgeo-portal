@@ -531,10 +531,13 @@ def create_app(
             data = planning.read_detail(folder, catalog.data["experiments"])
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             raise HTTPException(404, "planning.yaml의 위치, 권한 또는 규격을 확인하세요.") from None
-        etag = '"' + data["revision"] + '"'
+        body = json.dumps(
+            data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        etag = '"' + hashlib.sha256(body).hexdigest() + '"'
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag})
-        return JSONResponse(data, headers={"ETag": etag})
+        return Response(body, media_type="application/json", headers={"ETag": etag})
 
     @app.get("/api/project-planning/{pid}/documents/{doc_id}")
     def planning_document(pid: str, doc_id: str, request: Request) -> Response:

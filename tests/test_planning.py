@@ -567,3 +567,154 @@ def test_rollback_to_older_portal_isolates_new_plan_experiments_only(tmp_path: P
     )
     assert old_validator.is_valid(legacy_rec) is True
     assert old_validator.is_valid(plan_rec) is False
+
+
+def test_planning_etag_updates_on_experiment_status_and_document_changes(tmp_path: Path) -> None:
+    """ETag must change when linked experiment status or declared document presence changes."""
+    lab = tmp_path.resolve()
+    proj = _init_project(lab, "etag-study", "ETag 갱신 시험", "ET")
+    _write_yaml(
+        proj / "planning.yaml",
+        {
+            "schema_version": 1,
+            "project_id": "etag-study",
+            "decisions": [
+                {
+                    "id": "D-001",
+                    "title": "문서 갱신 확인",
+                    "status": "decided",
+                    "documents": ["notes.md"],
+                }
+            ],
+            "plans": [
+                {
+                    "id": "P-001",
+                    "title": "상태 갱신 확인",
+                    "status": "ready",
+                    "series_id": "ET",
+                    "decisions": ["D-001"],
+                }
+            ],
+        },
+    )
+    alloc = _cli(
+        "allocate-experiment",
+        proj,
+        "--series-id",
+        "ET",
+        "--slug",
+        "live",
+        "--title",
+        "상태 실험",
+        "--from-plan",
+        "P-001",
+    )
+    assert alloc.returncode == 0
+    exp_dir = proj / "experiments" / alloc.stdout.strip()
+    cache = lab / "etag-cache.json"
+    index.publish(cache, index.build(lab))
+    app = api.create_app(root=lab, cache=cache, registry_dir=None)
+
+    async def _check() -> None:
+        headers = {"X-Portal-Planning": "read"}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:18787"
+        ) as client:
+            r1 = await client.get("/api/project-planning/etag-study", headers=headers)
+            assert r1.status_code == 200
+            etag1 = r1.headers["etag"]
+            assert r1.json()["plans"][0]["experiments"][0]["status"] == "planned"
+            assert r1.json()["decisions"][0]["documents"][0]["exists"] is False
+
+            # Same state -> 304.
+            r304 = await client.get(
+                "/api/project-planning/etag-study", headers={**headers, "If-None-Match": etag1}
+            )
+            assert r304.status_code == 304
+
+            # Change experiment status only (planning.yaml untouched) -> ETag changes, 200 returned.
+            assert _cli("set-status", exp_dir, "running", "--expected", "planned").returncode == 0
+            index.publish(cache, index.build(lab))
+            r2 = await client.get(
+                "/api/project-planning/etag-study", headers={**headers, "If-None-Match": etag1}
+            )
+            assert r2.status_code == 200
+            etag2 = r2.headers["etag"]
+            assert etag2 != etag1
+            assert r2.json()["plans"][0]["experiments"][0]["status"] == "running"
+            assert r2.json()["plans"][0]["progress"] == {"running": 1}
+
+            # Add declared document (planning.yaml untouched) -> ETag changes, exists=True.
+            (proj / "notes.md").write_text("# 추가된 문서\n", encoding="utf-8")
+            r3 = await client.get(
+                "/api/project-planning/etag-study", headers={**headers, "If-None-Match": etag2}
+            )
+            assert r3.status_code == 200
+            etag3 = r3.headers["etag"]
+            assert etag3 != etag2
+            assert r3.json()["decisions"][0]["documents"][0]["exists"] is True
+            assert r3.json()["decisions"][0]["documents"][0]["previewable"] is True
+
+            # Delete declared document -> ETag changes, exists=False.
+            (proj / "notes.md").unlink()
+            r4 = await client.get(
+                "/api/project-planning/etag-study", headers={**headers, "If-None-Match": etag3}
+            )
+            assert r4.status_code == 200
+            assert r4.headers["etag"] != etag3
+            assert r4.json()["decisions"][0]["documents"][0]["exists"] is False
+            assert r4.json()["decisions"][0]["documents"][0]["note"] == "파일 없음"
+
+    asyncio.run(_check())
+
+
+def test_signed_url_document_blocked_with_line_number_and_no_value_leak(tmp_path: Path) -> None:
+    """Documents containing signed URLs are blocked with line number, never leaking the value."""
+    lab = tmp_path.resolve()
+    proj = _init_project(lab, "signed-study", "서명 URL 차단 시험", "SG")
+    signed_val = "SIG_VALUE_NEVER_LEAK_98765"
+    (proj / "meeting.md").write_text(
+        "# 미팅 노트\n\n다운로드: https://storage.example.invalid/obj?Signature="
+        + signed_val
+        + "&Expires=9999999999\n",
+        encoding="utf-8",
+    )
+    _write_yaml(
+        proj / "planning.yaml",
+        {
+            "schema_version": 1,
+            "project_id": "signed-study",
+            "decisions": [
+                {
+                    "id": "D-001",
+                    "title": "서명 URL 포함 문서",
+                    "status": "decided",
+                    "documents": ["meeting.md"],
+                }
+            ],
+        },
+    )
+    cache = lab / "signed-cache.json"
+    index.publish(cache, index.build(lab))
+    app = api.create_app(root=lab, cache=cache, registry_dir=None)
+
+    async def _check() -> None:
+        headers = {"X-Portal-Planning": "read"}
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:18787"
+        ) as client:
+            detail = (
+                await client.get("/api/project-planning/signed-study", headers=headers)
+            ).json()
+            doc_id = detail["decisions"][0]["documents"][0]["id"]
+            res = await client.get(
+                f"/api/project-planning/signed-study/documents/{doc_id}", headers=headers
+            )
+            assert res.status_code == 403
+            msg = res.json()["detail"]
+            assert "서명된 URL" in msg
+            assert "줄 3" in msg
+            assert signed_val not in msg
+            assert "storage.example.invalid" not in msg
+
+    asyncio.run(_check())
