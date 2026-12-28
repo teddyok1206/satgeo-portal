@@ -4,6 +4,7 @@ export type Stage = {
   node: GraphNode;
   step: number;
   scope?: 'run' | 'experiment';
+  planning?: boolean;
 };
 
 /**
@@ -98,6 +99,27 @@ export function traceProvenance(catalog: Catalog, selected?: GraphNode) {
       if (inputs.has(node.id)) continue;
       inputs.add(node.id);
       stages.push({node, step: last, scope: source === experiment ? 'experiment' : 'run'});
+    }
+  }
+  const seenPlan = new Set<string>();
+  const planStep = stages.length;
+  for (const edge of outgoing(experiment, 'derived_from')) {
+    const planNode = byID.get(edge.target);
+    if (planNode?.kind !== 'plan') continue;
+    path.add(edge);
+    if (!seenPlan.has(planNode.id)) {
+      seenPlan.add(planNode.id);
+      stages.push({node: planNode, step: planStep, planning: true});
+    }
+    const decStep = planStep + 1;
+    for (const decEdge of outgoing(planNode, 'derived_from')) {
+      const decNode = byID.get(decEdge.target);
+      if (decNode?.kind !== 'decision') continue;
+      path.add(decEdge);
+      if (!seenPlan.has(decNode.id)) {
+        seenPlan.add(decNode.id);
+        stages.push({node: decNode, step: decStep, planning: true});
+      }
     }
   }
   const nodeSteps = new Map(stages.map((s) => [s.node.id, s.step]));

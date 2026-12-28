@@ -22,6 +22,8 @@ import {traceProvenance} from './provenance.ts';
 
 const palette: Record<string, string> = {
   project: '#b4a2fe',
+  plan: '#69dcff',
+  decision: '#c6a5e8',
   experiment: '#82b7ee',
   run: '#ecad78',
   figure: '#dd8ea8',
@@ -257,20 +259,27 @@ export function Graph() {
       lines.map(({a, b, edge}) => {
         const inTrace = (trace?.edgeSteps.get(edge) ?? Infinity) <= step;
         const highlight = trace ? inTrace : active === a.node.id || active === b.node.id;
+        const isPlanning = edge.evidence === 'planning';
         return (
           <line
             key={JSON.stringify([edge.source, edge.target, edge.type])}
             data-traced={inTrace}
+            data-evidence={edge.evidence || 'catalog'}
             x1={a.x}
             x2={b.x}
             y1={a.y}
             y2={b.y}
             stroke={highlight ? 'var(--accent)' : 'var(--graph-edge)'}
-            opacity={highlight ? 0.95 : active ? 0.2 : 0.85}
+            strokeDasharray={isPlanning ? '5 4' : undefined}
+            opacity={highlight ? 0.95 : active ? 0.2 : isPlanning ? 0.7 : 0.85}
             strokeWidth={highlight ? 1.6 : 1}
             vectorEffect="non-scaling-stroke"
           >
-            <title>{display(relationLabels, edge.type) + ' · ' + edge.type}</title>
+            <title>
+              {display(relationLabels, edge.type) +
+                ' · ' +
+                (isPlanning ? '계획 연결(비증거)' : edge.type)}
+            </title>
           </line>
         );
       }),
@@ -726,17 +735,19 @@ export function Graph() {
               <small>강조 순서 · 연결선은 기록된 관계만 표시</small>
             </div>
             <div className="trace-chain">
-              {trace.stages.map(({node, scope, step: index}) => (
+              {trace.stages.map(({node, scope, planning, step: index}) => (
                 <a
                   key={node.id}
                   className="trace-stage"
                   data-active={index <= step}
+                  data-planning={planning || undefined}
                   href={link('graph', '', {node: node.id})}
                   title={node.label}
                 >
                   <small>
                     {display(kinds, node.kind)}
                     {scope && ' · ' + (scope === 'run' ? '실행' : '실험') + ' 기준'}
+                    {planning && ' · 비증거'}
                   </small>
                   <span>{node.label}</span>
                 </a>

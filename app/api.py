@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from app import (
     management,
     observation,
     operations,
+    planning,
     project_links,
     registry,
     safe,
@@ -498,6 +500,62 @@ def create_app(
         if request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag})
         return JSONResponse(dict(data, editable=editable), headers={"ETag": etag})
+
+    def _planning_folder(pid: str) -> Path:
+        if not any(p["id"] == pid and p.get("planning") for p in catalog.data["projects"]):
+            raise HTTPException(404, "연결된 기획 자료가 없습니다.")
+        if catalog.links:
+            try:
+                return catalog.links.project_folder(pid)
+            except (OSError, ValueError, KeyError, management.Denied):
+                raise HTTPException(404, "기획 경로를 확인할 수 없습니다.") from None
+        if not readonly and not installed and len(safe.parts(pid)) == 1:
+            path = root / "projects" / pid
+            try:
+                with safe.directory(path) as fd:
+                    if os.fstat(fd).st_dev != root.stat().st_dev:
+                        raise ValueError("Different volume")
+            except (OSError, ValueError):
+                raise HTTPException(404, "기획 경로를 확인할 수 없습니다.") from None
+            return path
+        raise HTTPException(404, "사용할 수 없는 프로필입니다.")
+
+    @app.get("/api/project-planning/{pid}")
+    def project_planning(pid: str, request: Request) -> Response:
+        """Read full planning details on demand. Never persist private rationale in catalog."""
+        catalog.refresh()
+        if request.headers.get("x-portal-planning") != "read" or request.url.query:
+            raise HTTPException(403, "잘못된 기획 요청입니다.")
+        folder = _planning_folder(pid)
+        try:
+            data = planning.read_detail(folder, catalog.data["experiments"])
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise HTTPException(404, "planning.yaml의 위치, 권한 또는 규격을 확인하세요.") from None
+        etag = '"' + data["revision"] + '"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        return JSONResponse(data, headers={"ETag": etag})
+
+    @app.get("/api/project-planning/{pid}/documents/{doc_id}")
+    def planning_document(pid: str, doc_id: str, request: Request) -> Response:
+        """Serve one declared planning document by server-assigned ID only."""
+        catalog.refresh()
+        if (
+            request.headers.get("x-portal-planning") != "read"
+            or request.url.query
+            or not re.fullmatch(r"[0-9a-f]{16}", doc_id)
+        ):
+            raise HTTPException(403, "잘못된 문서 요청입니다.")
+        folder = _planning_folder(pid)
+        try:
+            data = planning.read_document(folder, doc_id)
+        except FileNotFoundError:
+            raise HTTPException(404, "선언된 문서를 찾을 수 없습니다.") from None
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from None
+        except (OSError, UnicodeDecodeError):
+            raise HTTPException(404, "문서를 읽을 수 없습니다.") from None
+        return JSONResponse(data)
 
     @app.get("/api/index")
     def index_status() -> dict[str, Any]:

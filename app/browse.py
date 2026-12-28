@@ -71,6 +71,14 @@ def section(data: Record, page: str, keys: list[str]) -> Record:
             e for e in data["graph"]["edges"] if e["source"] in center or e["target"] in center
         ]
         ids = center | {e[k] for e in edges for k in ("source", "target")}
+        # Expand one more hop for plan -> decision lineage in experiment detail views.
+        plan_ids = {i for i in ids if i.startswith("plan:")}
+        if plan_ids:
+            extra_edges = [e for e in data["graph"]["edges"] if e["source"] in plan_ids]
+            edges = list(
+                {(e["source"], e["target"], e["type"]): e for e in [*edges, *extra_edges]}.values()
+            )
+            ids |= {e[k] for e in extra_edges for k in ("source", "target")}
         result["graph"] = {
             "nodes": [n for n in data["graph"]["nodes"] if n["id"] in ids],
             "edges": edges,

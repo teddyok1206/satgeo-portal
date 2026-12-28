@@ -16,7 +16,18 @@ sys.path.insert(0, str(BASE))
 
 def main() -> int:
     """Dispatch offline producer, indexing, verification and local server commands."""
-    from app import contract, control, daily, extensions, index, lineage, personal, safe, settings
+    from app import (
+        contract,
+        control,
+        daily,
+        extensions,
+        index,
+        lineage,
+        personal,
+        planning,
+        safe,
+        settings,
+    )
 
     if daily.installed():
         result = daily.dispatch(sys.argv[1] if len(sys.argv) > 1 else "--help", sys.argv[2:])
@@ -30,6 +41,7 @@ def main() -> int:
     personal.add_commands(commands)
     extensions.add_commands(commands)
     commands.add_parser("validate-publications").add_argument("project", type=Path)
+    commands.add_parser("validate-planning").add_argument("project", type=Path)
     configure = commands.add_parser("configure")
     mode = configure.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root")
@@ -64,6 +76,16 @@ def main() -> int:
             return 0
         except (OSError, ValueError, TypeError):
             print("publications.yaml 경로 또는 형식 오류", file=sys.stderr)
+            return 2
+    if action == "validate-planning":
+        try:
+            data, _ = planning.load(args.project.absolute(), strict=True)
+            print(
+                f"OK · 조사 {len(data['items'])} · 결정 {len(data['decisions'])} · 계획 {len(data['plans'])}"
+            )
+            return 0
+        except (OSError, ValueError, TypeError) as exc:
+            print(f"planning.yaml 오류: {exc}", file=sys.stderr)
             return 2
     if action == "audit":
         return subprocess.call(

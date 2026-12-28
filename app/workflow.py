@@ -8,7 +8,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app import contract, producer, reservations, safe
+from app import contract, planning, producer, reservations, safe
 
 SCHEMA = contract.VALIDATOR.schema
 if isinstance(SCHEMA, bool):
@@ -93,14 +93,39 @@ def _allocate(project: Path, args: argparse.Namespace) -> str:
         or safe.redact(args.slug) != args.slug
     ):
         raise ValueError("설명은 64자 이내의 kebab-case를 사용하세요.")
-    data = dict(
+    created_at = _time()
+    data: contract.Record = dict(
         schema_version="1.0",
         project_id=identifier,
         series_id=series,
         title=args.title,
-        created_at=_time(),
+        created_at=created_at,
         status="planned",
     )
+    if getattr(args, "from_plan", None):
+        plan_id = args.from_plan
+        parsed, _ = planning.load(project, strict=True)
+        plan = next((p for p in parsed["plans"] if p["id"] == plan_id), None)
+        if plan is None:
+            raise ValueError(f"계획 ID를 찾을 수 없습니다: {plan_id}")
+        if plan["status"] != "ready":
+            raise ValueError("ready 상태의 계획에서만 실험을 생성할 수 있습니다.")
+        if plan.get("series_id") and plan["series_id"] != series:
+            raise ValueError("시리즈 ID가 계획의 series_id와 다릅니다.")
+        if plan.get("objective"):
+            data["objective"] = plan["objective"]
+        if plan.get("hypothesis"):
+            data["hypothesis"] = plan["hypothesis"]
+        data["relations"] = [
+            {"type": "derived_from", "target_kind": "plan", "target_id": plan["id"]}
+        ]
+        data["plan_snapshot"] = {
+            "plan_id": plan["id"],
+            "plan_sha256": plan["plan_sha256"],
+            "fingerprint_version": plan["fingerprint_version"],
+            "captured_at": created_at,
+            "criteria": [planning._normalize_criterion(c) for c in plan.get("criteria", [])],
+        }
     reserved = reservations.select(project, series, record=data)
     target = reserved + "_" + args.slug
     with producer._locked_parent(folder) as fd:
@@ -221,6 +246,7 @@ def add_commands(commands: argparse._SubParsersAction) -> None:
             parser.add_argument("--series-id", required=True)
         if name == "allocate-experiment":
             parser.add_argument("--slug", required=True)
+            parser.add_argument("--from-plan", help="ready 상태의 계획 ID에서 목적·기준 복사")
         if name == "set-status":
             parser.add_argument("status", choices=STATES)
             parser.add_argument("--expected", choices=STATES)

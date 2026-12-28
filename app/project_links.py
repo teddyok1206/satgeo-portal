@@ -301,6 +301,16 @@ class Links:
                 raise
         self.watcher.request()
 
+    def project_folder(self, pid: str) -> Path:
+        """Resolve an active linked project folder for read-only planning inspection."""
+        self.check_id(pid)
+        if _identity(self.parent) != self.identity:
+            raise ValueError("Changed project root")
+        row = self.records().get(pid)
+        if row is None or not self.matches(pid, row):
+            raise ValueError("Inactive or replaced project")
+        return self.parent / pid
+
     def manuscript(self, pid: str) -> tuple[Path, tuple[int, int]]:
         """Grant access to one filename independently of experiment discovery."""
         self.check_id(pid)

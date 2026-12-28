@@ -32,6 +32,8 @@ import {
   Database,
   Network,
   Router,
+  Compass,
+  GitBranch,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -77,6 +79,8 @@ export const icons: Record<string, LucideIcon> = {
   page: PanelsTopLeft,
   command: Command,
   project: Folder,
+  plan: Compass,
+  decision: GitBranch,
   experiment: FlaskConical,
   report: FileText,
   output: Files,

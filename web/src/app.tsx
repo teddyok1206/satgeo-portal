@@ -69,6 +69,7 @@ import {useIndicator, useWorkspaceScroll, useArrivals} from './motion/hooks.ts';
 import './styles.css';
 import './project-links.css';
 import './frame.css';
+import './planning.css';
 import './motion.css';
 import './graph-motion.css';
 import './viewer-motion.css';

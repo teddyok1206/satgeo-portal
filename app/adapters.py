@@ -195,6 +195,7 @@ def _record(
                 "method",
                 "limitations",
                 "next_steps",
+                "plan_snapshot",
             )
             if k in data
         }

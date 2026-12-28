@@ -2,6 +2,14 @@
 
 [VERSION](VERSION)이 소프트웨어 버전의 기준이다. 정식 릴리스는 검증을 마친 커밋에만 `vMAJOR.MINOR.PATCH` 태그를 붙인다.
 
+## 프로젝트 기획과 계획 연결 (P0)
+
+- 프로젝트 루트의 선택 파일 `planning.yaml`(schema_version 1)로 조사 항목(`product`, `dataset`, `method`, `literature`, `software`, `other`), 결정(`supersedes` 변경 이력 및 문서 참조 포함), 실험 계획(`objective`, `hypothesis`, `criteria`)을 기록하고 `validate-planning`으로 검증한다.
+- 실험 규격 `1.0` 하위 호환 확장: `relations[].target_kind`에 `plan`·`decision`을 추가하고, 실제 관측 `metrics`와 분리된 선택 블록 `plan_snapshot`(`plan_id`, `plan_sha256`, `fingerprint_version: 1`, `criteria`)을 도입했다. 구형 소비자(`989447b` 이전)로 되돌릴 때는 `plan`/`decision` 관계가 있는 신규 실험만 스키마 오류로 격리되고 기존 실험은 유지된다.
+- Producer `allocate-experiment --from-plan PLAN_ID`를 추가했다. 예약 번호 발급 전에 `ready` 상태와 `series_id` 일치를 검증하며, `experiment.datasets`는 자동 채우지 않는다.
+- 카탈로그·검색에는 허용 목록(ID, 제목, 종류, 상태, 관계)만 넣고, 이유·스펙 필드·출처 URL·문서 본문은 온디맨드 API(`/api/project-planning/{pid}`, `/documents/{doc_id}`)에서만 제공한다.
+- 프로젝트 화면에 조건부 **기획** 탭(루트 포함 프로젝트 상대경로 Markdown 미리보기, PPTX/PDF 비미리보기 안내), 실험 상세 **이 실험의 근거** 및 **계획이 변경됨** 배지, 그래프의 프로젝트별 `plan`/`decision` 노드와 점선(`evidence: planning`) 구분 및 성과 역추적 연장을 구현했다.
+
 ## 프로젝트 연결 및 논문 초안
 
 - 일상용 설치에서 승인된 연구 폴더만 증분 감시한다. 새 프로젝트 생성, 기존 폴더 연결, 감시 중지와 재개를 지원한다. 저장된 연구 결과를 원본 조회 전에 열지 않는다.

@@ -12,7 +12,7 @@ Record = dict[str, Any]
 def graph(projects: list[Record], experiments: list[Record], systems: dict[str, str]) -> Record:
     """Build navigable references from declarations, never from folder proximity."""
     nodes: dict[str, Record] = {}
-    links: set[tuple[str, str, str]] = set()
+    links: dict[tuple[str, str, str], str] = {}
 
     def node(kind: str, identifier: str, label: str, **attrs: str) -> str:
         key = f"{kind}:{identifier}"
@@ -22,30 +22,81 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
                 entry.pop(prop, None)
         return key
 
-    def link(source: str, target: str, relation: str) -> None:
+    def link(source: str, target: str, relation: str, *, evidence: str = "catalog") -> None:
         if source != target:
-            links.add((source, target, relation))
+            pair = (source, target, relation)
+            if pair not in links or links[pair] == "planning":
+                links[pair] = evidence
+
+    for system in systems:
+        key = node("system", system, system, path="systems/" + system)
+        if systems[system]:
+            nodes[key]["viewer"] = systems[system]
 
     for project in projects:
+        pid = project["id"]
         node(
             "project",
-            project["id"],
+            pid,
             project["title"],
-            project_id=project["id"],
+            project_id=pid,
             path=project["path"],
         )
         for series_record in project.get("series", []):
             key = node(
                 "series",
-                project["id"] + "/" + series_record["id"],
+                pid + "/" + series_record["id"],
                 series_record["title"],
-                project_id=project["id"],
+                project_id=pid,
             )
-            link(key, "project:" + project["id"], "included_in")
-    for system in systems:
-        key = node("system", system, system, path="systems/" + system)
-        if systems[system]:
-            nodes[key]["viewer"] = systems[system]
+            link(key, "project:" + pid, "included_in")
+        summary = project.get("planning_summary")
+        if isinstance(summary, dict):
+            item_datasets = {
+                it["id"]: it["dataset_id"]
+                for it in summary.get("items", [])
+                if it.get("dataset_id")
+            }
+            for dec in summary.get("decisions", []):
+                dkey = node(
+                    "decision",
+                    pid + "/" + dec["id"],
+                    dec["title"],
+                    project_id=pid,
+                    status=dec["status"],
+                )
+                link(dkey, "project:" + pid, "included_in", evidence="planning")
+            for dec in summary.get("decisions", []):
+                dkey = "decision:" + pid + "/" + dec["id"]
+                for prev in dec.get("supersedes", []):
+                    prev_key = "decision:" + pid + "/" + prev
+                    if prev_key in nodes:
+                        link(dkey, prev_key, "extends", evidence="planning")
+                for iid in dec.get("items", []):
+                    if ds := item_datasets.get(iid):
+                        ds_key = node("dataset", pid + "/" + ds, ds, project_id=pid)
+                        link(dkey, ds_key, "uses", evidence="planning")
+            for plan in summary.get("plans", []):
+                pkey = node(
+                    "plan",
+                    pid + "/" + plan["id"],
+                    plan["title"],
+                    project_id=pid,
+                    status=plan["status"],
+                )
+                link(pkey, "project:" + pid, "included_in", evidence="planning")
+                for did in plan.get("decisions", []):
+                    dkey = "decision:" + pid + "/" + did
+                    if dkey in nodes:
+                        link(pkey, dkey, "derived_from", evidence="planning")
+                if series_id := plan.get("series_id"):
+                    skey = node("series", pid + "/" + series_id, series_id, project_id=pid)
+                    link(pkey, skey, "included_in", evidence="planning")
+                    link(skey, "project:" + pid, "included_in")
+                if system_id := plan.get("system_id"):
+                    sys_key = "system:" + system_id
+                    if sys_key in nodes:
+                        link(pkey, sys_key, "associated_with", evidence="planning")
     for e in experiments:
         project, key = e["project_id"], e["key"]
         context = dict(project_id=project, experiment_key=key)
@@ -83,6 +134,11 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
             for rel in result.get("relations", []):
                 kind = rel["target_kind"]
                 name = rel["target_id"]
+                if kind in {"plan", "decision"}:
+                    target = f"{kind}:{project}/{name}"
+                    if target in nodes:
+                        link(owner, target, rel["type"], evidence="planning")
+                    continue
                 if kind in {"experiment", "run", "project"}:
                     if kind == "experiment" and "/" not in name:
                         name = project + "/" + name
@@ -139,7 +195,7 @@ def graph(projects: list[Record], experiments: list[Record], systems: dict[str, 
     return {
         "nodes": list(nodes.values()),
         "edges": [
-            dict(source=a, target=b, type=t, evidence="catalog")
+            dict(source=a, target=b, type=t, evidence=links[(a, b, t)])
             for a, b, t in sorted(links)
             if a in nodes and b in nodes
         ],

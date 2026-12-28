@@ -17,7 +17,7 @@ from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Any
 
-from app import adapters, lineage, locations, relations, safe, settings
+from app import adapters, lineage, locations, planning, relations, safe, settings
 
 Record = dict[str, Any]
 PORTAL = settings.PORTAL
@@ -116,11 +116,54 @@ def _collect(
 
     modules = views.registry()
     by_project = {project["id"]: project for project in projects}
+    for project in projects:
+        pid = project["id"]
+        if project["path"] != "projects/" + pid:
+            continue
+        try:
+            parsed, plan_issues = planning.load(root / project["path"], strict=False)
+        except FileNotFoundError:
+            continue
+        except (ValueError, OSError, TypeError, RecursionError):
+            issues.append(f"{pid} · planning.yaml 규격 또는 경로 오류")
+            continue
+        project["planning"] = True
+        project["planning_summary"] = planning.catalog_summary(parsed)
+        issues.extend(plan_issues)
+
     for experiment in experiments:
         project = by_project.get(experiment["project_id"])
         if not project:
             issues.append("프로젝트를 확인할 수 없는 실험")
             continue
+        psummary = project.get("planning_summary")
+        plans_by_id = (
+            {p["id"]: p for p in psummary.get("plans", [])} if isinstance(psummary, dict) else {}
+        )
+        decs_by_id = (
+            {d["id"]: d for d in psummary.get("decisions", [])}
+            if isinstance(psummary, dict)
+            else {}
+        )
+        snap = experiment.get("plan_snapshot")
+        if isinstance(snap, dict):
+            plid = snap.get("plan_id")
+            if plid in plans_by_id:
+                current_plan = plans_by_id[plid]
+                if snap.get("fingerprint_version") == current_plan.get(
+                    "fingerprint_version"
+                ) and snap.get("plan_sha256") != current_plan.get("plan_sha256"):
+                    experiment["plan_changed"] = True
+            elif plid:
+                issues.append(f"{experiment['key']} · 없는 계획 참조({plid})")
+        for rel in experiment.get("relations", []):
+            kind = rel.get("target_kind")
+            tid = rel.get("target_id")
+            if kind == "plan" and tid not in plans_by_id:
+                if not (isinstance(snap, dict) and snap.get("plan_id") == tid):
+                    issues.append(f"{experiment['key']} · 없는 계획 참조({tid})")
+            elif kind == "decision" and tid not in decs_by_id:
+                issues.append(f"{experiment['key']} · 없는 결정 참조({tid})")
         for result in [experiment, *experiment["runs"]]:
             try:
                 resolved = result.get("view") or views.resolve(

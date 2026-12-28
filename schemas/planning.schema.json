@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SATGEO project planning 1",
+  "type": "object",
+  "required": ["schema_version", "project_id"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "project_id": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])"
+    },
+    "items": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"$ref": "#/$defs/item"}
+    },
+    "decisions": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"$ref": "#/$defs/decision"}
+    },
+    "plans": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"$ref": "#/$defs/plan"}
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(?![\\s\\S])"
+    },
+    "text": {"type": "string", "maxLength": 2048, "pattern": "\\S"},
+    "nullable_text": {
+      "anyOf": [
+        {"type": "null"},
+        {"type": "string", "maxLength": 4096}
+      ]
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2}))?(?![\\s\\S])"
+    },
+    "nullable_date": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/date"}
+      ]
+    },
+    "document_path": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?!\\.)(?!.*\\/\\.)(?!.*//)[^:/\\\\\\u0000-\\u001f]+(?:/[^:/\\\\\\u0000-\\u001f]+)*$"
+    },
+    "source": {
+      "anyOf": [
+        {"$ref": "#/$defs/text"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "label": {"$ref": "#/$defs/nullable_text"},
+            "title": {"$ref": "#/$defs/nullable_text"},
+            "url": {"$ref": "#/$defs/nullable_text"},
+            "ref": {"$ref": "#/$defs/nullable_text"},
+            "note": {"$ref": "#/$defs/nullable_text"}
+          }
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "type", "title", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {"enum": ["product", "dataset", "method", "literature", "software", "other"]},
+        "title": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["candidate", "selected", "rejected"]},
+        "dataset_id": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/text"}
+          ]
+        },
+        "reason": {"$ref": "#/$defs/nullable_text"},
+        "checked_at": {"$ref": "#/$defs/nullable_date"},
+        "fields": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {"type": "string", "minLength": 1, "maxLength": 64},
+          "additionalProperties": {
+            "type": ["string", "number", "boolean", "null"]
+          }
+        },
+        "sources": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {"$ref": "#/$defs/source"}
+        },
+        "notes": {"$ref": "#/$defs/nullable_text"}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "required": ["id", "title", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["open", "decided", "superseded"]},
+        "decided_at": {"$ref": "#/$defs/nullable_date"},
+        "reason": {"$ref": "#/$defs/nullable_text"},
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/id"}
+        },
+        "documents": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/document_path"}
+        },
+        "supersedes": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/id"},
+            {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/id"}
+            }
+          ]
+        }
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "required": ["metric"],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {"$ref": "#/$defs/text"},
+        "unit": {"$ref": "#/$defs/nullable_text"},
+        "condition": {"$ref": "#/$defs/nullable_text"},
+        "direction": {"enum": ["min", "max", null]},
+        "target": {"type": ["number", "string", "null"]}
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": ["id", "title", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["draft", "ready", "dropped"]},
+        "decisions": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/id"}
+        },
+        "series_id": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/id"}
+          ]
+        },
+        "system_id": {
+          "anyOf": [
+            {"type": "null"},
+            {"$ref": "#/$defs/id"}
+          ]
+        },
+        "objective": {"$ref": "#/$defs/nullable_text"},
+        "hypothesis": {"$ref": "#/$defs/nullable_text"},
+        "criteria": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {"$ref": "#/$defs/criterion"}
+        }
+      }
+    }
+  }
+}

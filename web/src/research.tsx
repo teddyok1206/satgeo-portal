@@ -51,6 +51,7 @@ import {
   usePortal,
 } from './ui.tsx';
 import {ProjectFrame} from './frame.tsx';
+import {CriteriaTable, ProjectPlanning} from './planning.tsx';
 import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
@@ -154,6 +155,82 @@ export function Overview() {
     </>
   );
 }
+function ExperimentRationale({exp}: {exp: Experiment}) {
+  const {catalog} = usePortal();
+  const project = catalog.projects.find((p) => p.id === exp.project_id);
+  const summary = project?.planning_summary;
+  const planNodes = catalog.graph.edges
+    .filter((edge) => edge.source === 'experiment:' + exp.key && edge.evidence === 'planning')
+    .map((edge) => catalog.graph.nodes.find((n) => n.id === edge.target))
+    .filter((n): n is NonNullable<typeof n> => Boolean(n));
+  const snap = exp.plan_snapshot;
+  const planId =
+    snap?.plan_id ||
+    planNodes
+      .find((n) => n.kind === 'plan')
+      ?.id.split('/')
+      .at(-1);
+  const currentPlan = summary?.plans.find((p) => p.id === planId);
+  const decisions = currentPlan
+    ? currentPlan.decisions
+        .map((did) => summary?.decisions.find((d) => d.id === did))
+        .filter((d): d is NonNullable<typeof d> => Boolean(d))
+    : [];
+  const itemIds = new Set(decisions.flatMap((d) => d.items));
+  const items = summary?.items.filter((it) => itemIds.has(it.id)) || [];
+  if (!snap && planNodes.length === 0) return null;
+  return (
+    <section className="experiment-rationale" data-experiment-rationale="">
+      <div className="row wrap">
+        <strong>이 실험의 근거 (계획 · 비증거)</strong>
+        {exp.plan_changed && (
+          <span className="planning-badge" data-tone="warn" data-plan-changed="">
+            계획이 변경됨
+          </span>
+        )}
+        {project?.planning && (
+          <a className="button" href={link('projects', project.id, {tab: 'planning'})}>
+            기획 탭 열기
+          </a>
+        )}
+        {planId && <GraphLink id={`plan:${exp.project_id}/${planId}`} />}
+      </div>
+      {planId && (
+        <div className="planning-meta">
+          <span>
+            계획: <code>{planId}</code>
+            {currentPlan
+              ? ` · ${currentPlan.title} (${display(statuses, currentPlan.status)})`
+              : ' (현재 planning.yaml에 없음)'}
+          </span>
+          {snap && (
+            <span>
+              스냅샷 지문 v{snap.fingerprint_version} ·{' '}
+              <code>{snap.plan_sha256.slice(0, 12)}</code>
+            </span>
+          )}
+        </div>
+      )}
+      {decisions.length > 0 && (
+        <div className="planning-meta">
+          <span>근거 결정: {decisions.map((d) => `${d.id} ${d.title}`).join(' / ')}</span>
+        </div>
+      )}
+      {items.length > 0 && (
+        <div className="planning-meta">
+          <span>참고 조사 항목: {items.map((it) => `${it.id} ${it.title}`).join(' / ')}</span>
+        </div>
+      )}
+      {snap?.criteria && snap.criteria.length > 0 && (
+        <div>
+          <small className="subtle">계획 당시 판정 기준 (참고용 · 관측 지표와 분리)</small>
+          <CriteriaTable criteria={snap.criteria} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function ProjectPage({project}: {project?: Project}) {
   const {route} = usePortal();
   if (!project)
@@ -165,7 +242,12 @@ export function ProjectPage({project}: {project?: Project}) {
         <ProjectsList />
       </>
     );
-  const frame = route.query.get('tab') === 'frame';
+  const activeTab = route.query.get('tab') || 'overview';
+  const showTabs = Boolean(project.planning || project.frame);
+  const tabItems: [string, string][] = [['overview', '개요']];
+  if (project.planning) tabItems.push(['planning', '기획']);
+  if (project.frame) tabItems.push(['frame', '논문 초안']);
+  const selectedTab = tabItems.some(([key]) => key === activeTab) ? activeTab : 'overview';
   return (
     <>
       <Head
@@ -178,21 +260,18 @@ export function ProjectPage({project}: {project?: Project}) {
       >
         {project.title}
       </Head>
-      {project.frame && (
-        <Tabs
-          label="프로젝트 섹션"
-          selected={frame ? 'frame' : 'overview'}
-          items={[
-            ['overview', '개요'],
-            ['frame', '논문 초안'],
-          ]}
-        />
-      )}
-      {frame ? (
+      {showTabs && <Tabs label="프로젝트 섹션" selected={selectedTab} items={tabItems} />}
+      {activeTab === 'frame' ? (
         project.frame ? (
           <ProjectFrame key={project.id} project={project} />
         ) : (
           <Empty>연결된 원고가 없습니다. 프로젝트 연결 상태를 확인하세요.</Empty>
+        )
+      ) : activeTab === 'planning' ? (
+        project.planning ? (
+          <ProjectPlanning key={project.id} project={project} />
+        ) : (
+          <Empty>연결된 기획 파일이 없습니다.</Empty>
         )
       ) : (
         <ProjectOverview project={project} />
@@ -538,6 +617,7 @@ export function Detail({experiment: e}: {experiment?: Experiment}) {
       )}
       {tab === 'summary' && (
         <>
+          <ExperimentRationale exp={e} />
           {e.objective && (
             <>
               <Section>연구 질문</Section>

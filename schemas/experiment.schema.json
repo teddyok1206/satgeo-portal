@@ -30,6 +30,7 @@
     "related_publications": {"$ref": "#/$defs/references"},
     "related_funded_projects": {"$ref": "#/$defs/references"},
     "relations": {"type": "array", "items": {"$ref": "#/$defs/relation"}},
+    "plan_snapshot": {"$ref": "#/$defs/plan_snapshot"},
     "parameters": {"type": "object"},
     "configuration": {"type": "object"},
     "config_file": {"enum": ["config.yaml", "config.yml"]},
@@ -79,8 +80,32 @@
       "type": "object", "required": ["type", "target_kind", "target_id"],
       "properties": {
         "type": {"enum": ["uses", "derived_from", "generated_by", "extends", "compares_with", "included_in", "submitted_to", "funded_by"]},
-        "target_kind": {"enum": ["project", "series", "experiment", "run", "dataset", "code", "configuration", "metric", "artifact", "figure", "report", "manuscript", "presentation", "submission", "funded_project", "system", "table", "poster", "conference", "technical_report"]},
+        "target_kind": {"enum": ["project", "series", "experiment", "run", "dataset", "code", "configuration", "metric", "artifact", "figure", "report", "manuscript", "presentation", "submission", "funded_project", "system", "table", "poster", "conference", "technical_report", "plan", "decision"]},
         "target_id": {"$ref": "#/$defs/text"}
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "required": ["metric"],
+      "additionalProperties": false,
+      "properties": {
+        "metric": {"$ref": "#/$defs/text"},
+        "unit": {"type": ["string", "null"]},
+        "condition": {"type": ["string", "null"]},
+        "direction": {"enum": ["min", "max", null]},
+        "target": {"type": ["number", "string", "null"]}
+      }
+    },
+    "plan_snapshot": {
+      "type": "object",
+      "required": ["plan_id", "plan_sha256", "fingerprint_version"],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {"$ref": "#/$defs/id"},
+        "plan_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+        "fingerprint_version": {"const": 1},
+        "captured_at": {"$ref": "#/$defs/date"},
+        "criteria": {"type": "array", "items": {"$ref": "#/$defs/criterion"}}
       }
     }
   }

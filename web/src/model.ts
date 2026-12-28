@@ -1,5 +1,42 @@
+export type PlanningCriterion = {
+  metric: string;
+  unit?: string | null;
+  condition?: string | null;
+  direction?: 'min' | 'max' | null;
+  target?: number | string | null;
+};
+export type PlanningSnapshot = {
+  plan_id: string;
+  plan_sha256: string;
+  fingerprint_version: number;
+  captured_at?: string;
+  criteria?: PlanningCriterion[];
+};
+export type PlanningSummary = {
+  items: {id: string; type: string; title: string; status: string; dataset_id?: string}[];
+  decisions: {
+    id: string;
+    title: string;
+    status: string;
+    decided_at?: string;
+    items: string[];
+    supersedes: string[];
+  }[];
+  plans: {
+    id: string;
+    title: string;
+    status: string;
+    series_id?: string;
+    system_id?: string;
+    decisions: string[];
+    plan_sha256: string;
+    fingerprint_version: number;
+  }[];
+};
 export type Project = {
   frame?: boolean;
+  planning?: boolean;
+  planning_summary?: PlanningSummary;
   direct?: boolean;
   status?: string;
   project_type?: string;
@@ -61,6 +98,8 @@ export type Experiment = Result & {
   next_steps?: string;
   status_note?: string;
   viewer?: string;
+  plan_snapshot?: PlanningSnapshot;
+  plan_changed?: boolean;
   runs: Run[];
   datasets: string[];
   parent_experiments: string[];
@@ -77,7 +116,7 @@ export type GraphNode = {
   artifact_id?: string;
   path?: string;
 };
-export type Edge = {source: string; target: string; type: string};
+export type Edge = {source: string; target: string; type: string; evidence?: string};
 export type Storage = {
   medium?: string;
   checked_at?: string;
@@ -162,10 +201,21 @@ export const statuses: Record<string, string> = {
   connected: '연결됨',
   disconnected: '연결 안 됨',
   future: '예정',
+  candidate: '후보',
+  selected: '선정',
+  rejected: '제외',
+  open: '미결정',
+  decided: '확정',
+  superseded: '대체됨',
+  draft: '초안',
+  ready: '준비됨',
+  dropped: '중단',
 };
 export const kinds: Record<string, string> = {
   project: '프로젝트',
   series: '시리즈',
+  plan: '계획',
+  decision: '결정',
   experiment: '실험',
   run: '실행',
   dataset: '데이터셋',
@@ -416,6 +466,8 @@ export function target(node: GraphNode, catalog: Catalog) {
       project: node.project_id,
       series: node.id.split('/').at(-1),
     });
+  if ((node.kind === 'plan' || node.kind === 'decision') && node.project_id)
+    return link('projects', node.project_id, {tab: 'planning'});
   if (node.kind === 'configuration' && node.experiment_key)
     return link('experiments', node.experiment_key, {run: node.run_id, tab: 'config'});
   if (node.experiment_key) {
