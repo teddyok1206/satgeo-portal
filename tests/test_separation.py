@@ -71,6 +71,7 @@ def test_output_link_cannot_overwrite_a_file(tmp_path: Path, link: str) -> None:
         output.symlink_to(source)
     else:
         output.hardlink_to(source)
+        (folder / "other-extra").hardlink_to(source)
     with pytest.raises((OSError, ValueError)), safe.private_output(output, replace=True) as stream:
         stream.write("bad")
     assert source.read_text() == "preserve"

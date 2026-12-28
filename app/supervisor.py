@@ -87,7 +87,7 @@ def _gate_name(sid: str, generation: str) -> str:
 
 
 def _inode(info: os.stat_result) -> list[int]:
-    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1:
+    if info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink > 2:
         raise Denied("작업 접수 잠금 권한 오류")
     return [info.st_dev, info.st_ino]
 

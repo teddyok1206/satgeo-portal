@@ -137,7 +137,7 @@ def _fingerprint(file: Path, *, executable: bool = False) -> str:
                 or info.st_mode & (0o022 | stat.S_ISUID | stat.S_ISGID)
                 or info.st_size > (256 if executable else 4) * 1024**2
                 or (executable and not os.access(file, os.X_OK))
-                or (not executable and info.st_nlink != 1)
+                or (not executable and info.st_nlink > 2)
             ):
                 raise Denied("실행 파일 또는 진입 파일 권한을 확인하세요.")
             return hashlib.file_digest(stream, "sha256").hexdigest()

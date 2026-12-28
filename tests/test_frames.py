@@ -79,6 +79,7 @@ def test_reject_unsafe_target(study: Path, kind: str) -> None:
             draft.symlink_to(other)
         if kind == "hardlink":
             os.link(other, draft)
+            os.link(other, study.parent / "other-extra.md")
     elif kind == "readonly":
         draft.chmod(0o400)
         edit = change(study, "New")

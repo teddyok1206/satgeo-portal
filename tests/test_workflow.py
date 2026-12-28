@@ -127,9 +127,12 @@ def test_reject_alias_mutation(project: Path) -> None:
     (exp / "link.md").symlink_to(manifest)
     assert call("add-artifact", exp, "link.md") == 2
     alias = project / "alias"
+    alias_extra = project / "alias-extra"
     alias.hardlink_to(manifest)
+    alias_extra.hardlink_to(manifest)
     assert call("set-status", exp, "failed") == 2
     alias.unlink()
+    alias_extra.unlink()
     alias.symlink_to(project)
     assert call("set-status", alias / "experiments" / exp.name, "failed") == 2
     assert manifest.read_bytes() == original

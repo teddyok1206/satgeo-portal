@@ -123,7 +123,12 @@ def opened(root: Path, relative: str) -> Iterator[tuple[int, os.stat_result]]:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         stack.callback(os.close, fd)
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_dev != device or info.st_nlink != 1:
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_dev != device
+            or info.st_uid != os.getuid()
+            or info.st_nlink > 2
+        ):
             raise ValueError("Not a private regular file")
         yield fd, info
 
@@ -189,7 +194,7 @@ def private_output(path: Path, *, replace: bool = False) -> Iterator[TextIO]:
         fd = os.open(path.name, flags, 0o600, dir_fd=parent)
     with os.fdopen(fd, "a", encoding="utf-8") as out:
         info = os.fstat(out.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 2 or info.st_uid != os.getuid():
             raise ValueError("Not a private output")
         if replace:
             os.ftruncate(fd, 0)

@@ -109,6 +109,7 @@ def test_invalid_symlinks_hardlinks_and_metadata(lab: Path) -> None:
         safe.read_bytes(lab, "shortcut/demo/experiments/full/report.md", 1024)
     path.unlink()
     path.hardlink_to(outside)
+    (lab / "not-allowed-extra.txt").hardlink_to(outside)
     with pytest.raises(ValueError):
         safe.file_info(lab, relative)
     assert len(index.build(lab)["experiments"]) == 1

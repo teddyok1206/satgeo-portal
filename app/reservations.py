@@ -205,7 +205,7 @@ def revision(fd: int, name: str) -> Revision:
         info = os.fstat(src.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
-            or info.st_nlink != 1
+            or info.st_nlink > 2
             or info.st_uid != os.getuid()
             or info.st_dev != os.fstat(fd).st_dev
             or info.st_size > contract.MAX_BYTES

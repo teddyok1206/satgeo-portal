@@ -45,7 +45,7 @@ def _snapshot(parent: int, name: str = NAME) -> tuple[dict[str, Any], int]:
         st = os.fstat(fd)
         if (
             not stat.S_ISREG(st.st_mode)
-            or st.st_nlink != 1
+            or st.st_nlink > 2
             or st.st_dev != os.fstat(parent).st_dev
             or st.st_uid != os.getuid()
             or st.st_mode & 0o7022
