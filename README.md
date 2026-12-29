@@ -67,4 +67,4 @@
 - [상태 확인](docs/health-checks.md) · [로컬 데이터와 보안](docs/security.md) · [환경 복원](environment/README.md)
 - [구현 및 검증](docs/implementation-report.md) · [인계](docs/handoff.md) · [릴리스 기록](CHANGELOG.md)
 
-라이선스는 아직 정하지 않았다. 저장소에는 범용 코드와 합성 예제만 포함한다.
+라이선스는 [MIT](LICENSE)다. 저장소에는 범용 코드와 합성 예제만 포함한다.
