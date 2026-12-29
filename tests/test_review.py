@@ -140,6 +140,32 @@ def test_portal_stop_retires_only_confirmed_receipt(
     assert not state.exists()
 
 
+def test_service_receipt_replaces_stale_multi_linked_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    root = tmp_path.resolve()
+    state = root / "service.json"
+    state.write_text('{"pid": 1}', encoding="utf-8")
+    link1 = root / "drivefs-snap-1.json"
+    link2 = root / "drivefs-snap-2.json"
+    os.link(state, link1)
+    os.link(state, link2)
+    assert state.stat().st_nlink == 3
+
+    monkeypatch.setattr(service, "STATE", state)
+    service._write_receipt(dict(pid=42, started=1.0, token="fresh", profile="cache.json"))
+
+    info = state.lstat()
+    assert stat.S_ISREG(info.st_mode)
+    assert stat.S_IMODE(info.st_mode) == 0o600
+    assert info.st_nlink == 1
+    assert json.loads(state.read_text(encoding="utf-8"))["token"] == "fresh"
+    assert json.loads(link1.read_text(encoding="utf-8"))["pid"] == 1
+
+
 def test_private_project_does_not_corrupt_index(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     fixture(root, "token-lab")

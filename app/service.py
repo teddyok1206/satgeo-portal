@@ -62,19 +62,39 @@ def matches_profile() -> bool:
         return False
 
 
+def _write_receipt(record: dict[str, object]) -> None:
+    """Atomically publish the service receipt to a fresh private inode."""
+    tmp_name = f".{STATE.name}.{secrets.token_hex(8)}.tmp"
+    with safe.directory(STATE.parent) as parent:
+        fd = os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=parent,
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                json.dump(record, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp_name, STATE.name, src_dir_fd=parent, dst_dir_fd=parent)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name, dir_fd=parent)
+            raise
+
+
 def serve(token: str) -> int:
     """Start the local web server. Publish process identity for safe shutdown."""
     proc = psutil.Process()
-    with safe.private_output(STATE, replace=True) as out:
-        json.dump(
-            dict(
-                pid=os.getpid(),
-                started=monitor.process_birth(proc),
-                token=token,
-                profile=index.CACHE.name,
-            ),
-            out,
+    _write_receipt(
+        dict(
+            pid=os.getpid(),
+            started=monitor.process_birth(proc),
+            token=token,
+            profile=index.CACHE.name,
         )
+    )
     try:
         uvicorn.run(
             api.create_app(),

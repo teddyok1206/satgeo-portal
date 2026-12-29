@@ -553,9 +553,9 @@ def test_rollback_to_older_portal_isolates_new_plan_experiments_only(tmp_path: P
     )
     assert legacy_res.returncode == 0 and plan_res.returncode == 0
 
-    # Load the pre-P0 experiment schema directly from origin/main (989447b).
+    # Load the pre-P0 experiment schema directly from 989447b.
     old_schema_raw = subprocess.check_output(
-        ["git", "-C", str(BASE), "show", "origin/main:schemas/experiment.schema.json"], text=True
+        ["git", "-C", str(BASE), "show", "989447b:schemas/experiment.schema.json"], text=True
     )
     old_validator = Draft202012Validator(json.loads(old_schema_raw))
 
