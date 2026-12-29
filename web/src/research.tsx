@@ -52,6 +52,7 @@ import {
 } from './ui.tsx';
 import {ProjectFrame} from './frame.tsx';
 import {CriteriaTable, ProjectPlanning} from './planning.tsx';
+import {LibraryPanel} from './library.tsx';
 import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
@@ -246,6 +247,7 @@ export function ProjectPage({project}: {project?: Project}) {
   const showTabs = Boolean(project.planning || project.frame);
   const tabItems: [string, string][] = [['overview', '개요']];
   if (project.planning) tabItems.push(['planning', '기획']);
+  if (showTabs) tabItems.push(['library', '자료실']);
   if (project.frame) tabItems.push(['frame', '논문 초안']);
   const selectedTab = tabItems.some(([key]) => key === activeTab) ? activeTab : 'overview';
   return (
@@ -273,6 +275,8 @@ export function ProjectPage({project}: {project?: Project}) {
         ) : (
           <Empty>연결된 기획 파일이 없습니다.</Empty>
         )
+      ) : activeTab === 'library' && showTabs ? (
+        <LibraryPanel key={project.id} owner={`projects/${project.id}`} />
       ) : (
         <ProjectOverview project={project} />
       )}

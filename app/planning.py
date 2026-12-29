@@ -8,6 +8,7 @@ and linked document contents are read on demand only.
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,19 @@ NAME = "planning.yaml"
 FINGERPRINT_VERSION = 1
 DOC_LIMIT = 512 * 1024
 PREVIEW_TYPES = {".md", ".txt", ".csv", ".json", ".yaml", ".yml"}
-DOCUMENT_SUFFIXES = safe.SUFFIXES | {".pptx", ".ppt", ".docx", ".xlsx", ".key", ".odp", ".odt"}
+OFFICE = {".pptx", ".ppt", ".docx", ".doc", ".xlsx", ".xls", ".hwp", ".hwpx"}
+OFFICE |= {".odp", ".odt", ".ods"}
+# Formats that only display content. Web pages, macro formats, scripts and applications are out.
+OPEN_SUFFIXES = OFFICE | {".pdf", ".md", ".txt", ".csv", ".tsv", ".bib", ".ris"}
+OPEN_SUFFIXES |= {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".dwg", ".dxf", ".step", ".stp"}
+# Identity, payment and account papers are often filed beside product documents. Ordinary title
+# words such as "shadow" stay allowed because the portal never reads the document body.
+PRIVATE_NAME = re.compile(
+    r"password|passwd|passphrase|credential|secret|api[_-]?key|private[_-]?key|id_rsa|id_ed25519|"
+    r"신분증|주민등록|여권|통장|계좌|카드정보|카드결제|자동결제|사업자등록증|이수증|서명",
+    re.I,
+)
+DOCUMENT_SUFFIXES = safe.SUFFIXES | OPEN_SUFFIXES | {".key"}
 SIGNED_URL = re.compile(
     r"https?://[^\s]*[?&](?:x-amz-signature|x-amz-security-token|x-amz-credential|"
     r"x-goog-signature|x-goog-credential|signature|sig|policy|key-pair-id|sas)=",
@@ -31,7 +44,7 @@ SCHEMA = Path(__file__).resolve().parents[1] / "schemas/planning.schema.json"
 VALIDATOR = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
 
 
-def _doc_id(relative: str) -> str:
+def document_id(relative: str) -> str:
     return hashlib.sha256(relative.encode("utf-8")).hexdigest()[:16]
 
 
@@ -46,6 +59,40 @@ def _allowed_document(path: str) -> bool:
     if re.search(r"(^|/)logs?(/|$)", path, re.I) or safe.BLOCKED.search(path):
         return False
     return Path(path).suffix.lower() in DOCUMENT_SUFFIXES
+
+
+def openable(path: str) -> bool:
+    """Return whether a project-relative document may be opened in its default application."""
+    try:
+        names = safe.parts(path)
+    except ValueError:
+        return False
+    return (
+        names[-1].casefold() != "frame.md"
+        and not PRIVATE_NAME.search(unicodedata.normalize("NFC", path))
+        and Path(path).suffix.lower() in OPEN_SUFFIXES
+    )
+
+
+def declared_documents(parsed: Record) -> list[str]:
+    """Return every document path declared by decisions and research items."""
+    return [
+        *(path for d in parsed.get("decisions", []) for path in d["documents"]),
+        *(path for it in parsed.get("items", []) for path in it.get("files", [])),
+    ]
+
+
+def _valid_documents(paths: list[str], owner: str, strict: bool, issues: list[str]) -> list[str]:
+    valid: list[str] = []
+    for path in paths:
+        if _allowed_document(path):
+            valid.append(path)
+            continue
+        msg = f"{owner} · 허용되지 않는 문서 경로({safe.redact(path)})"
+        if strict:
+            raise ValueError(msg)
+        issues.append(msg)
+    return valid
 
 
 def _supersedes_list(value: Any) -> list[str]:
@@ -152,6 +199,13 @@ def load(folder: Path, *, strict: bool = False) -> tuple[Record, list[str]]:
     decisions_by_id = _check_unique(raw_decisions, "결정")
     _check_unique(raw_plans, "계획")
 
+    clean_items = [
+        dict(it, files=_valid_documents(it["files"], f"{pid}/{it['id']}", strict, issues))
+        if "files" in it
+        else it
+        for it in raw_items
+    ]
+
     # Build supersedes adjacency for cycle detection.
     sup_edges: dict[str, list[str]] = {
         d["id"]: _supersedes_list(d.get("supersedes")) for d in raw_decisions
@@ -191,16 +245,7 @@ def load(folder: Path, *, strict: bool = False) -> tuple[Record, list[str]]:
             issues.append(msg)
             valid_sup = []
 
-        valid_docs: list[str] = []
-        for doc in d.get("documents", []):
-            if not _allowed_document(doc):
-                msg = f"{pid}/{did} · 허용되지 않는 문서 경로({safe.redact(doc)})"
-                if strict:
-                    raise ValueError(msg)
-                issues.append(msg)
-            else:
-                valid_docs.append(doc)
-
+        valid_docs = _valid_documents(d.get("documents", []), f"{pid}/{did}", strict, issues)
         entry = dict(d, items=valid_items, supersedes=valid_sup, documents=valid_docs)
         clean_decisions.append(entry)
 
@@ -227,7 +272,7 @@ def load(folder: Path, *, strict: bool = False) -> tuple[Record, list[str]]:
         "project_id": pid,
         "revision": revision,
         "modified": modified,
-        "items": raw_items,
+        "items": clean_items,
         "decisions": clean_decisions,
         "plans": clean_plans,
     }
@@ -287,11 +332,12 @@ def _describe_document(folder: Path, relative: str) -> Record:
     except (OSError, ValueError):
         exists = False
     record: Record = {
-        "id": _doc_id(relative),
+        "id": document_id(relative),
         "title": name,
         "path": relative,
         "previewable": previewable and exists,
         "exists": exists,
+        "openable": exists and openable(relative),
     }
     if exists:
         record["size"] = size
@@ -376,7 +422,12 @@ def read_detail(folder: Path, experiments: list[Record]) -> Record:
         "project_id": pid,
         "revision": parsed["revision"],
         "modified": parsed["modified"],
-        "items": parsed["items"],
+        "items": [
+            dict(it, files=[_describe_document(folder, path) for path in it["files"]])
+            if "files" in it
+            else it
+            for it in parsed["items"]
+        ],
         "decisions": decisions_out,
         "plans": plans_out,
         "issues": issues,
@@ -386,14 +437,7 @@ def read_detail(folder: Path, experiments: list[Record]) -> Record:
 def read_document(folder: Path, doc_id: str) -> Record:
     """Read a declared planning document by server-assigned ID only (never client paths)."""
     parsed, _ = load(folder, strict=False)
-    target: str | None = None
-    for d in parsed["decisions"]:
-        for path in d["documents"]:
-            if _doc_id(path) == doc_id:
-                target = path
-                break
-        if target:
-            break
+    target = next((p for p in declared_documents(parsed) if document_id(p) == doc_id), None)
     if target is None or not _allowed_document(target):
         raise FileNotFoundError("선언되지 않은 문서입니다.")
     meta = _describe_document(folder, target)

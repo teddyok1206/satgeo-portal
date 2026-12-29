@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
 from app import (
     api,
@@ -24,7 +25,8 @@ from app.project_links import Change, Links
 
 @pytest.fixture
 def links(tmp_path: Path) -> Links:
-    base = tmp_path.resolve()
+    # The daily profile also writes beside its folder, so keep that inside this test.
+    base = tmp_path.resolve() / "lab"
     root = base / "workspace"
     (root / "projects").mkdir(parents=True, mode=0o700)
     folder = base / "private"
@@ -166,8 +168,8 @@ def test_overlay_conflict(links: Links) -> None:
     assert any("충돌" in s for s in merged["issues"])
 
 
-def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Use the real middleware and discovery lifespan with synthetic data."""
+def _daily_app(links: Links, monkeypatch: pytest.MonkeyPatch, **access: object) -> FastAPI:
+    """Build the real daily profile on synthetic data."""
     from app import daily
 
     local = links.folder.parent
@@ -206,7 +208,11 @@ def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> Non
             dict(
                 incoming="incoming",
                 project_access=dict(
-                    root=str(links.root), create=True, excluded=["held"], edit_frames=True
+                    root=str(links.root),
+                    create=True,
+                    excluded=["held"],
+                    edit_frames=True,
+                    **access,
                 ),
             ),
             None,
@@ -215,7 +221,80 @@ def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> Non
     (local.parent / ".local").mkdir(mode=0o700, exist_ok=True)
     (local.parent / ".local/daily.json").write_text("{}")
     monkeypatch.setattr(project_links, "_confirm", lambda *args: False)
-    app = api.create_app(runtime, cache, directory)
+    return api.create_app(runtime, cache, directory)
+
+
+def test_library_excludes_formerly_frozen_projects(
+    links: Links, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Monitoring permission never lists or opens files of a protected project."""
+    from app import planning, workflow
+
+    held, free = links.parent / "held-reviewed", links.parent / "free"
+    for path in (held, free):
+        workflow.initialize(path, "Study", False)
+        (path / "literature").mkdir()
+        (path / "literature/paper.pdf").write_bytes(b"x")
+    grants = {"held-reviewed": held.stat().st_ino}
+    for name in ("radio", "other"):
+        folder = links.root / "systems" / name / "datasheets"
+        folder.mkdir(parents=True, mode=0o700)
+        (folder / "manual.pdf").write_bytes(b"x")
+    radio = links.root / "systems/radio"
+    app = _daily_app(
+        links,
+        monkeypatch,
+        migrated_projects=grants,
+        system_folders={"radio": radio.stat().st_ino},
+    )
+    policy = dict(root=str(links.root), excluded=["held"], create=True, migrated_projects=grants)
+    live = Links(policy, links.folder.parents[1] / ".local")
+    for pid in ("held-reviewed", "free"):
+        live.edit(Change(action="register", project_id=pid), {pid})
+    opened: list[tuple[str, bool]] = []
+    monkeypatch.setattr(
+        api.library, "launch", lambda f, d, *, reveal: opened.append((f.name, reveal))
+    )
+    doc = planning.document_id("literature/paper.pdf")
+    click = {"Origin": api.URL, "Sec-Fetch-Site": "same-origin", "X-Portal-Library": "open"}
+
+    async def run() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=api.URL) as c,
+        ):
+            for _ in range(100):
+                found = {p["id"] for p in (await c.get("/api/catalog")).json()["projects"]}
+                if {"held-reviewed", "free"} <= found:
+                    break
+                await asyncio.sleep(0.05)
+            assert {"held-reviewed", "free"} <= found
+            for pid, expected in (("held-reviewed", 404), ("free", 200)):
+                url = f"/api/library/projects/{pid}"
+                read = await c.get(url, headers={"X-Portal-Library": "read"})
+                assert read.status_code == expected
+                assert (await c.post(f"{url}/open/{doc}", headers=click)).status_code == expected
+            assert (await c.post(f"/api/library/projects/free/open/{doc}")).status_code == 403
+            assert (await c.post(f"/api/library/projects/free/delete/{doc}")).status_code == 403
+            assert (await c.get("/api/library")).json() == {"systems": ["radio"]}
+            read = {"X-Portal-Library": "read"}
+            for sid, expected in (("radio", 200), ("other", 404), ("held", 404)):
+                res = await c.get(f"/api/library/systems/{sid}", headers=read)
+                assert res.status_code == expected
+            radio.rename(radio.with_name("old"))
+            (links.root / "systems/other").rename(radio)
+            res = await c.get("/api/library/systems/radio", headers=read)
+            assert res.status_code == 404  # A replacement folder needs fresh approval.
+
+    asyncio.run(run())
+    assert opened == [("free", False)]
+
+
+def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the real middleware and discovery lifespan with synthetic data."""
+    local = links.folder.parent
+    runtime = local / "runtime"
+    app = _daily_app(links, monkeypatch)
 
     async def run() -> None:
         async with (

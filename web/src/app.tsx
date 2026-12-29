@@ -70,6 +70,7 @@ import './styles.css';
 import './project-links.css';
 import './frame.css';
 import './planning.css';
+import './library.css';
 import './motion.css';
 import './graph-motion.css';
 import './viewer-motion.css';

@@ -1,0 +1,15 @@
+.library-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-name {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.library-table td:not(:first-child) {
+  white-space: nowrap;
+}

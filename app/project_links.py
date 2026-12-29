@@ -84,6 +84,7 @@ class Links:
             "frame_folders",
             "edit_frames",
             "migrated_projects",
+            "system_folders",
         }:
             raise ValueError("Invalid workspace policy")
         self.root = settings.local_root(config["root"])
@@ -128,6 +129,15 @@ class Links:
             raise ValueError("Conflicting project and manuscript grants")
         for pid in self.frame_folders:
             self.check_id(pid)
+        # Document library of an independent app. This grants listing and opening files only.
+        self.system_folders: dict[str, int] = config.get("system_folders", {})
+        if not isinstance(self.system_folders, dict) or any(
+            not isinstance(sid, str) or type(ino) is not int or ino <= 0
+            for sid, ino in self.system_folders.items()
+        ):
+            raise ValueError("Invalid system folder policy")
+        for sid in self.system_folders:
+            self._check_name(sid)
         self.edit_frames = config.get("edit_frames") is True
         self.create = config.get("create") is True
         self.watcher = discovery.Watcher(self.root, local / "catalog-project-links.json")
@@ -138,9 +148,13 @@ class Links:
 
     def check_id(self, pid: str) -> None:
         """Reject protected names before any filesystem access to their folders."""
+        if self.only is not None and pid not in self.only:
+            raise management.Denied("보호 범위이거나 사용할 수 없는 프로젝트 ID입니다.")
+        self._check_name(pid)
+
+    def _check_name(self, pid: str) -> None:
         if (
-            (self.only is not None and pid not in self.only)
-            or not workflow.PROJECT.fullmatch(pid)
+            not workflow.PROJECT.fullmatch(pid)
             or len(pid) > 96
             or (
                 pid not in self.migrated
@@ -310,6 +324,14 @@ class Links:
         if row is None or not self.matches(pid, row):
             raise ValueError("Inactive or replaced project")
         return self.parent / pid
+
+    def system_folder(self, sid: str) -> Path:
+        """Resolve a system folder that the deployment approved by name and identity."""
+        inode = self.system_folders.get(sid)
+        path = self.root / "systems" / sid
+        if inode is None or _identity(path) != (self.identity[0], inode):
+            raise ValueError("Unapproved or replaced system folder")
+        return path
 
     def manuscript(self, pid: str) -> tuple[Path, tuple[int, int]]:
         """Grant access to one filename independently of experiment discovery."""

@@ -10,6 +10,7 @@ import {
 } from './model.ts';
 import {Empty, GraphLink, Section, Status} from './ui.tsx';
 import {Paper} from './frame.tsx';
+import {OpenButtons} from './library.tsx';
 
 type SourceEntry =
   | string
@@ -32,6 +33,7 @@ type PlanningItem = {
   fields?: Record<string, string | number | boolean | null>;
   sources?: SourceEntry[];
   notes?: string | null;
+  files?: PlanningDocument[];
 };
 
 type PlanningDocument = {
@@ -40,6 +42,7 @@ type PlanningDocument = {
   path: string;
   previewable: boolean;
   exists: boolean;
+  openable?: boolean;
   size?: number;
   note?: string;
 };
@@ -138,6 +141,26 @@ function SourcesBlock({sources}: {sources?: SourceEntry[]}) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Files that an item declares, such as a datasheet. They open in the default Mac app. */
+function ItemFiles({project, files}: {project: string; files?: PlanningDocument[]}) {
+  if (!files || files.length === 0) return null;
+  return (
+    <div className="planning-doc-list">
+      {files.map((file) => (
+        <span key={file.id} className="planning-doc-static" data-item-file={file.path}>
+          <FileText />
+          <strong>{file.title}</strong>
+          {file.openable ? (
+            <OpenButtons owner={`projects/${project}`} id={file.id} name={file.title} />
+          ) : (
+            <span>· {file.exists ? '열 수 없는 형식' : '파일 없음'}</span>
+          )}
+        </span>
+      ))}
     </div>
   );
 }
@@ -384,16 +407,24 @@ export function ProjectPlanning({project}: {project: Project}) {
                 <div className="planning-doc-list">
                   {d.documents.map((item) =>
                     item.previewable ? (
-                      <button
-                        key={item.id}
-                        className="button"
-                        disabled={loadingDoc === item.id}
-                        onClick={() => void openDocument(item)}
-                      >
-                        <FileText />
-                        <span>{item.title}</span>
-                        <code>{item.path}</code>
-                      </button>
+                      <span key={item.id} className="row wrap">
+                        <button
+                          className="button"
+                          disabled={loadingDoc === item.id}
+                          onClick={() => void openDocument(item)}
+                        >
+                          <FileText />
+                          <span>{item.title}</span>
+                          <code>{item.path}</code>
+                        </button>
+                        {item.openable && (
+                          <OpenButtons
+                            owner={`projects/${project.id}`}
+                            id={item.id}
+                            name={item.title}
+                          />
+                        )}
+                      </span>
                     ) : (
                       <span
                         key={item.id}
@@ -403,7 +434,15 @@ export function ProjectPlanning({project}: {project: Project}) {
                         <FileText />
                         <strong>{item.title}</strong>
                         <code>{item.path}</code>
-                        <span>· {item.note || '미리보기 없음'}</span>
+                        {item.openable ? (
+                          <OpenButtons
+                            owner={`projects/${project.id}`}
+                            id={item.id}
+                            name={item.title}
+                          />
+                        ) : (
+                          <span>· {item.note || '미리보기 없음'}</span>
+                        )}
                       </span>
                     ),
                   )}
@@ -474,6 +513,7 @@ export function ProjectPlanning({project}: {project: Project}) {
                   </table>
                 )}
                 <SourcesBlock sources={it.sources} />
+                <ItemFiles project={project.id} files={it.files} />
               </article>
             ))}
           </div>
@@ -500,6 +540,7 @@ export function ProjectPlanning({project}: {project: Project}) {
                 </div>
                 {it.reason && <p>{it.reason}</p>}
                 <SourcesBlock sources={it.sources} />
+                <ItemFiles project={project.id} files={it.files} />
               </article>
             ))}
           </div>
@@ -533,6 +574,7 @@ export function ProjectPlanning({project}: {project: Project}) {
                   </div>
                 )}
                 <SourcesBlock sources={it.sources} />
+                <ItemFiles project={project.id} files={it.files} />
               </article>
             ))}
           </div>

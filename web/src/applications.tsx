@@ -6,6 +6,7 @@ import {entrance} from './motion/presets.ts';
 import {play} from './motion/transitions.ts';
 import {Controls} from './control.tsx';
 import {ArchivePanel} from './archive-panel.tsx';
+import {SystemLibrary} from './library.tsx';
 import {NewTab, LaunchWarning, useWebAccess} from './web-access.tsx';
 import {
   Activity,
@@ -638,6 +639,7 @@ function ApplicationDetail({app}: {app: Application}) {
           <ServiceList items={items} />
         </>
       )}
+      {app.kind === 'system' && <SystemLibrary id={app.id} />}
       <Section>앱 정보</Section>
       <Facts
         rows={[

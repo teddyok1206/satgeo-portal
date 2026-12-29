@@ -6,11 +6,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from xml.etree.ElementTree import ParseError
 
 import yaml
@@ -22,6 +23,7 @@ from app import (
     artifacts,
     browse,
     index,
+    library,
     management,
     observation,
     operations,
@@ -359,6 +361,7 @@ def create_app(
                 and request.method == "POST"
                 and request.url.path == project_links.ENDPOINT
             )
+            and not (request.method == "POST" and library.ACTION.fullmatch(request.url.path))
             and not (live and live.permits(request.method, request.url.path))
             and not profile.permits_control(request.method, request.url.path)
             and (
@@ -504,11 +507,14 @@ def create_app(
     def _planning_folder(pid: str) -> Path:
         if not any(p["id"] == pid and p.get("planning") for p in catalog.data["projects"]):
             raise HTTPException(404, "연결된 기획 자료가 없습니다.")
+        return _project_folder(pid)
+
+    def _project_folder(pid: str) -> Path:
         if catalog.links:
             try:
                 return catalog.links.project_folder(pid)
             except (OSError, ValueError, KeyError, management.Denied):
-                raise HTTPException(404, "기획 경로를 확인할 수 없습니다.") from None
+                raise HTTPException(404, "프로젝트 경로를 확인할 수 없습니다.") from None
         if not readonly and not installed and len(safe.parts(pid)) == 1:
             path = root / "projects" / pid
             try:
@@ -516,7 +522,7 @@ def create_app(
                     if os.fstat(fd).st_dev != root.stat().st_dev:
                         raise ValueError("Different volume")
             except (OSError, ValueError):
-                raise HTTPException(404, "기획 경로를 확인할 수 없습니다.") from None
+                raise HTTPException(404, "프로젝트 경로를 확인할 수 없습니다.") from None
             return path
         raise HTTPException(404, "사용할 수 없는 프로필입니다.")
 
@@ -559,6 +565,67 @@ def create_app(
         except (OSError, UnicodeDecodeError):
             raise HTTPException(404, "문서를 읽을 수 없습니다.") from None
         return JSONResponse(data)
+
+    def _library_folder(kind: str, pid: str) -> Path:
+        if kind == "systems":
+            try:
+                if catalog.links:
+                    return catalog.links.system_folder(pid)
+            except (OSError, ValueError, KeyError, management.Denied):
+                pass
+            raise HTTPException(404, "자료실이 승인되지 않은 시스템입니다.")
+        # Formerly frozen projects are monitored only. Their files are never listed or opened.
+        if not any(p["id"] == pid for p in catalog.data["projects"]) or (
+            catalog.links and pid in catalog.links.migrated
+        ):
+            raise HTTPException(404, "자료실을 사용할 수 없는 프로젝트입니다.")
+        return _project_folder(pid)
+
+    @app.get("/api/library")
+    def library_systems() -> dict[str, list[str]]:
+        """List systems whose folder the deployment approved. Projects use their own link."""
+        return {"systems": sorted(catalog.links.system_folders) if catalog.links else []}
+
+    @app.get("/api/library/{kind}/{pid}")
+    def library_listing(
+        kind: Literal["projects", "systems"], pid: str, request: Request
+    ) -> Response:
+        """Scan the library folders on demand. File names never enter the catalog."""
+        catalog.refresh()
+        if request.headers.get("x-portal-library") != "read" or request.url.query:
+            raise HTTPException(403, "잘못된 자료실 요청입니다.")
+        try:
+            return JSONResponse(library.listing(_library_folder(kind, pid)))
+        except (OSError, ValueError):
+            raise HTTPException(404, "자료실 폴더를 읽을 수 없습니다.") from None
+
+    @app.post("/api/library/{kind}/{pid}/{action}/{doc_id}")
+    def open_document(
+        kind: str, pid: str, action: str, doc_id: str, request: Request
+    ) -> dict[str, bool]:
+        """Open a listed document on this Mac, from a click in this portal only."""
+        headers = request.headers
+        if (
+            not library.ACTION.fullmatch(request.url.path)
+            or headers.getlist("origin") != [URL]
+            or headers.getlist("host") != [f"{HOST}:{PORT}"]
+            or headers.getlist("sec-fetch-site") != ["same-origin"]
+            or headers.getlist("x-portal-library") != [action]
+            or headers.get("content-length", "0") != "0"
+            or "transfer-encoding" in headers
+            or request.url.query
+        ):
+            raise HTTPException(403, "포털 화면에서 다시 시도하세요.")
+        catalog.refresh()
+        try:
+            library.launch(_library_folder(kind, pid), doc_id, reveal=action == "reveal")
+        except FileNotFoundError:
+            raise HTTPException(404, "파일이 없습니다. 목록을 새로고침하세요.") from None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            raise HTTPException(
+                409, "파일을 열 수 없습니다. 기본 앱과 권한을 확인하세요."
+            ) from None
+        return {"ok": True}
 
     @app.get("/api/index")
     def index_status() -> dict[str, Any]:

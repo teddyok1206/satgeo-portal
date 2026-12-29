@@ -7,6 +7,7 @@ import {Graph} from '../src/graph.tsx';
 import {StoragePage} from '../src/storage.tsx';
 import {route} from '../src/model.ts';
 import {Paper} from '../src/frame.tsx';
+import {LibraryView} from '../src/library.tsx';
 
 const markup = renderToStaticMarkup(
   <Paper
@@ -23,6 +24,37 @@ assert.ok(
 assert.ok(!markup.includes('<img') && !markup.includes('href='));
 
 const unsafe = '<img src=x onerror="alert(1)">';
+const library = renderToStaticMarkup(
+  <LibraryView
+    owner="projects/test-project"
+    onRefresh={() => {}}
+    data={{
+      project_id: 'test-project',
+      issues: [],
+      groups: [
+        {
+          path: 'datasheets',
+          label: 'Datasheets',
+          exists: true,
+          left_out: 2,
+          files: [
+            {
+              id: '0123456789abcdef',
+              name: unsafe + '.pdf',
+              path: 'datasheets/radio/' + unsafe + '.pdf',
+              type: 'pdf',
+              size: 1,
+              modified: '2026-01-01T00:00:00+00:00',
+            },
+          ],
+        },
+        {path: 'literature', label: 'Papers', exists: false, left_out: 0, files: []},
+      ],
+    }}
+  />,
+);
+assert.ok(!library.includes('<img') && library.includes('열기') && library.includes('radio'));
+assert.ok(library.includes('폴더가 없습니다') && library.includes('제외한 파일 2개'));
 const project = {
   id: 'test-project',
   title: 'Fixture',
