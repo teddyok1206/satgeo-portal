@@ -25,7 +25,7 @@ function directory(path, create = false) {
 
 function plainFile(path, limit) {
   const entry = stat(path);
-  if (!entry?.isFile() || entry.nlink !== 1 || entry.size > limit)
+  if (!entry?.isFile() || entry.nlink > 2 || entry.size > limit)
     throw new Error('Unsafe or oversized registry input');
   return readFileSync(path, 'utf8');
 }
@@ -189,7 +189,7 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
   if (directory('dist')) {
     for (const name of ['index.html', 'mark.svg', 'app.js', 'app.css']) {
       const entry = stat(join('dist', name));
-      if (entry && (!entry.isFile() || entry.nlink !== 1))
+      if (entry && (!entry.isFile() || entry.nlink > 2))
         throw new Error('Unsafe build output file');
     }
   }
@@ -199,7 +199,7 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
     parser: 'typescript',
   });
   const existing = stat(destination);
-  if (existing && (!existing.isFile() || existing.nlink !== 1))
+  if (existing && (!existing.isFile() || existing.nlink > 2))
     throw new Error('Unsafe generated registry path');
   if (!existing || readFileSync(destination, 'utf8') !== generated)
     writeFileSync(destination, generated, {flag: existing ? 'w' : 'wx', mode: 0o600});

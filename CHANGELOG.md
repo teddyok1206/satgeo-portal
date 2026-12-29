@@ -2,6 +2,10 @@
 
 [VERSION](VERSION)이 소프트웨어 버전의 기준이다. 정식 릴리스는 검증을 마친 커밋에만 `vMAJOR.MINOR.PATCH` 태그를 붙인다.
 
+## 2026-12-29 · 빌드 등록기의 링크 수 기준 통일
+
+- 모듈 등록기(`web/scripts/register.mjs`)도 다른 파일 검사와 같이 `nlink <= 2`를 허용한다. 클라우드 업로드가 만드는 임시 스냅샷 때문에 빌드가 중단되던 문제를 고쳤다. 링크가 3개 이상이거나 심볼릭 링크이면 계속 거부한다.
+
 ## 프로젝트 기획과 계획 연결 (P0)
 
 - 프로젝트 루트의 선택 파일 `planning.yaml`(schema_version 1)로 조사 항목(`product`, `dataset`, `method`, `literature`, `software`, `other`), 결정(`supersedes` 변경 이력 및 문서 참조 포함), 실험 계획(`objective`, `hypothesis`, `criteria`)을 기록하고 `validate-planning`으로 검증한다.

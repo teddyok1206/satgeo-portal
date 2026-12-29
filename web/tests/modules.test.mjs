@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   mkdirSync,
   copyFileSync,
+  linkSync,
   writeFileSync,
   rmSync,
   symlinkSync,
@@ -232,6 +233,20 @@ test('module allowlist rejects duplicates, mismatched names, relative paths and 
     symlinkSync(module, join(src, '.registered'));
     assertBlocked([row]);
     assert.deepEqual(readFileSync(file), original);
+  } finally {
+    rmSync(root, {recursive: true});
+  }
+});
+test('one transient snapshot link is accepted and further hard links are rejected', () => {
+  const {root, src, config, module, pin} = fixture();
+  try {
+    const row = pin();
+    const file = join(root, 'modules', row.sha256, row.id, 'module.json');
+    writeFileSync(config, JSON.stringify({schema_version: 2, modules: [row], pending: []}));
+    linkSync(file, join(root, 'snapshot-1'));
+    assert.doesNotThrow(() => prepareRegistry(src, config));
+    linkSync(file, join(root, 'snapshot-2'));
+    assert.throws(() => prepareRegistry(src, config), /Unsafe/);
   } finally {
     rmSync(root, {recursive: true});
   }
