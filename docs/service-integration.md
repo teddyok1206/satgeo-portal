@@ -1,6 +1,6 @@
 # 독립 웹 앱과 프로세스 연결
 
-운영자가 시스템이나 시뮬레이터의 독립 실행 방법과 공개 가능한 상태 조회 경로를 먼저 확인한다. 연구별 에이전트는 [시스템](../templates/registry/system.yaml) · [시뮬레이터](../templates/registry/simulation.yaml) · [비웹 프로세스](../templates/registry/service.yaml) 중 하나를 참고해 필요한 항목만 작성한다. 예제 주소는 가상이다. 실서비스를 시작하거나 포트를 바꾸지 않는다.
+운영자가 시스템이나 시뮬레이터의 독립 실행 방법과 공개 가능한 상태 조회 경로를 먼저 확인한다. 연구별 에이전트는 [시스템](../templates/registry/system.yaml) · [시뮬레이터](../templates/registry/simulation.yaml) · [비웹 프로세스](../templates/registry/service.yaml) 중 하나를 참고해 필요한 항목만 작성한다. 예제 주소는 가상이다. 실서비스를 시작하거나 포트를 바꾸지 않는다. 앱은 프로젝트의 구현물이므로 `project_id`에 소속 프로젝트를 적는다. 프로젝트가 아직 없으면 먼저 만든다.
 
 1. `./portal validate-services templates/registry`로 형식을 확인한다. 실제 등록은 research 모드의 `.local/config/services/<id>.yaml`에서만 한다. 같은 ID와 포트를 중복 사용하지 않는다.
 2. applications의 kind는 system 또는 simulation이다. 기본 웹 서비스의 service_id와 그 서비스의 application_id를 맞춘다. project_id와 experiment_keys로 증거가 있는 자료를 연결한다. 새 작업 산출물은 [실험 규격](experiment-contract.md)으로 별도 기록한다.

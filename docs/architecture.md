@@ -4,7 +4,7 @@
 
 포털은 로컬 파일을 읽는 FastAPI 앱과 React·TypeScript 화면으로 구성한다. Uvicorn은 127.0.0.1:18787에서만 요청을 받는다. 정적 빌드는 설치 시점에 만든다. 브라우저에서 실행 중인 포털은 CDN이나 원격 인증을 요구하지 않는다.
 
-연구의 논리적 단위는 Project → Series → Experiment → Run이다. Dataset, Code, Configuration은 실행 근거이고, Metric과 Artifact는 결과다. Figure와 Report는 결과물의 용도를 구분한다. Manuscript, Presentation, Submission, Funded Project, System은 명시한 관계나 등록 자료로 연결한다. 동일 프로젝트를 실험과 독립 앱에서 함께 참조할 수 있다.
+연구의 논리적 단위는 Project → Series → Experiment → Run이다. Dataset, Code, Configuration은 실행 근거이고, Metric과 Artifact는 결과다. Figure와 Report는 결과물의 용도를 구분한다. Manuscript, Presentation, Submission, Funded Project, System은 명시한 관계나 등록 자료로 연결한다. System은 별개의 연구 단위가 아니라 프로젝트가 구현한 앱을 포털에 연결한 것이다. 앱의 코드와 문서는 `projects/<id>/` 안에 두고, 앱 등록의 `project_id`로 소속을 밝힌다. 동일 프로젝트를 실험과 앱에서 함께 참조할 수 있다.
 
 ## 처리 흐름
 
@@ -22,6 +22,7 @@
 | /api/health | 포털 ID와 VERSION |
 | /api/catalog | indexed_at, projects, experiments, issues, graph, storage |
 | /api/artifacts/{id} | 검증된 이미지 또는 제한된 text·rows와 truncated |
+| /api/library/projects/{id} | 자료실의 파일 목록. 요청할 때만 읽고 색인에 넣지 않음 |
 | /api/modules | 신뢰한 모듈의 선언, 버전, 입력·설정 |
 | /api/services | applications, services, states. refresh=true로 재확인 |
 | /api/services/{id}/verify | 단일 등록 대상의 새 상태 |

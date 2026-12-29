@@ -4,6 +4,8 @@
 
 프로젝트의 [논문 초안](docs/project-frame.md)은 `frame.md` 한 파일로 유지한다. 프로젝트 화면에서 같은 원고를 열고 변경 내용을 확인한다. 연구 에이전트가 실험 기록과 원고를 갱신하는 절차는 [시작 안내](docs/agent-quickstart.md)를 따른다.
 
+논문과 데이터시트는 프로젝트의 `literature/`와 `datasheets/`에 모은다. 프로젝트 화면의 [자료실](docs/project-library.md)에서 찾아 Mac의 기본 앱으로 연다.
+
 ## 일상용 기준선 · GUI Pass 01
 
 [고정 기준과 복원 절차](docs/baseline-gui-pass-01.md) · [설치](docs/installation.md) · [업데이트와 복귀](docs/updating.md)
@@ -45,7 +47,8 @@
 새 설치에서 `./setup.sh --root "$RESEARCH_ROOT"`를 쓰거나 [개인 설정](docs/configuration.md)을 작성한다. 임시 실행은 중지 상태에서 `SATGEO_ROOT="$RESEARCH_ROOT" ./start.sh`로 시작한다. 이 경우 지정된 루트 아래 공통 규격의 실험만 읽는다. 연구 디렉터리는 포털과 별도로 보관한다. 포털 폴더에 연구 자료를 넣지 않는다.
 
 - **실험**에서 프로젝트·시리즈·상태별로 검색한다. 실행을 선택하고 지표, 설정, 그림, 표와 보고서를 비교한다. ⌘K 또는 Ctrl+K로 프로젝트와 실험을 바로 연다.
-- **시스템과 시뮬레이션**은 [등록한 독립 앱](docs/service-integration.md)을 연다. 원본 화면의 동작은 실제 운영에 영향을 줄 수 있다. 조회만 필요하면 서비스 화면을 이용한다.
+- **프로젝트**에서 연구 개요, 기획, 자료실, 논문 초안과 연결된 앱을 본다. 연구 질문, 문헌, 원고, 실험 기록과 앱 코드는 모두 프로젝트가 소유한다.
+- **시스템과 시뮬레이션**은 프로젝트가 구현한 앱을 포털에 [연결한 진입점](docs/service-integration.md)이다. 원본 화면의 동작은 실제 운영에 영향을 줄 수 있다. 조회만 필요하면 서비스 화면을 이용한다.
 - **연구 그래프와 저장공간**에서 논리적 관계와 물리적 경로를 구분해 탐색한다. 연구 성과에서 근거가 있는 원본 실험을 추적한다.
 
 | 목적 | 명령 |
@@ -61,7 +64,7 @@
 
 ## 개발 및 운영 문서
 
-- [연구 에이전트 요약](docs/agent-quickstart.md) · [실험 규격](docs/experiment-contract.md) · [생성 및 등록](docs/agent-integration.md)
+- [연구 에이전트 요약](docs/agent-quickstart.md) · [실험 규격](docs/experiment-contract.md) · [생성 및 등록](docs/agent-integration.md) · [자료실](docs/project-library.md)
 - [아키텍처](docs/architecture.md) · [기존 자료 연동](docs/project-adapters.md) · [저장공간](docs/storage-integration.md)
 - [화면 설정](docs/view-configuration.md) · [모듈 개발](docs/module-development.md) · [디자인](docs/design-system.md)
 - [상태 확인](docs/health-checks.md) · [로컬 데이터와 보안](docs/security.md) · [환경 복원](environment/README.md)
