@@ -1,5 +1,6 @@
 """Check Git blobs and paths without reading untracked files or printing matches."""
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -42,6 +43,13 @@ PATHS = (
     r"web/src/motion/provider\.tsx",
     r"web/(?:scripts|src|tests)/(?:modules/[a-z0-9-]+/)?[a-z0-9.-]+\.(?:ts|tsx|mjs|svg|json|css|html)",
 )
+# Reviewed README screenshots of synthetic data. Any other image, or a changed one, is refused.
+IMAGES = {
+    "docs/images/home.png": "061d63f1ef101646415d8e2568e82558ca2c5c79fea24e1e43960f96b15fc167",
+    "docs/images/compare.png": "dc99b99d347a31986002d22c0adc52797e54f3ceee75bf30da50dd68ae150351",
+    "docs/images/graph.png": "07403a874fcc7c4c67e715aa030d0b5a733df4460de0b34c3404365f9b10c472",
+    "docs/images/library.png": "de946e7ee9983b5eb0350d1a75a0cf425d3665b88deb0d2a476b8bfc86597e4f",
+}
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|"
     r"\bgh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{20,}|"
@@ -85,6 +93,8 @@ def git(*args: str) -> bytes:
 
 def allowed(path: str) -> bool:
     """Accept only explicit source families, including the built-in synthetic demo."""
+    if path in IMAGES:
+        return True
     name = PurePosixPath(path)
     return (path in ROOT_FILES or any(re.fullmatch(pattern, path) for pattern in PATHS)) and not (
         name.suffix.lower() in DENY_EXT
@@ -98,8 +108,10 @@ def allowed(path: str) -> bool:
     )
 
 
-def inspect(blob: bytes) -> bool:
+def inspect(blob: bytes, path: str = "") -> bool:
     """Refuse binary, oversized, credential-like and private-path content."""
+    if path in IMAGES:
+        return hashlib.sha256(blob).hexdigest() == IMAGES[path]
     if len(blob) > LIMIT or b"\0" in blob:
         return False
     try:
@@ -138,7 +150,7 @@ def main() -> int:
         length = int(git("cat-file", "-s", oid))
         if staged:
             size += length
-        if length > LIMIT or not inspect(git("cat-file", "blob", oid)):
+        if length > LIMIT or not inspect(git("cat-file", "blob", oid), name):
             print("내용 검사 실패", name)
             bad += 1
         checked.add(oid)
