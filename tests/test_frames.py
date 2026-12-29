@@ -33,6 +33,7 @@ def test_blank_and_update(study: Path) -> None:
     draft = study / frames.NAME
     assert draft.read_bytes() == b""
     assert frames.NAME in (study / "AGENTS.md").read_text()
+    assert "datasheets/" in (study / "AGENTS.md").read_text()
     others = {p: p.read_bytes() for p in study.iterdir() if p != draft}
     edit = change(study, "## Abstract\n\n연구 계획\n\n## Introduction\n\n## Method\n")
     saved = frames.save(study, identity(study), edit)
