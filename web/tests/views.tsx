@@ -26,13 +26,13 @@ assert.ok(!markup.includes('<img') && !markup.includes('href='));
 const unsafe = '<img src=x onerror="alert(1)">';
 const library = renderToStaticMarkup(
   <LibraryView
-    owner="projects/test-project"
     onRefresh={() => {}}
     data={{
       project_id: 'test-project',
       issues: [],
       groups: [
         {
+          owner: 'projects/test-project',
           path: 'datasheets',
           label: 'Datasheets',
           exists: true,
@@ -48,7 +48,14 @@ const library = renderToStaticMarkup(
             },
           ],
         },
-        {path: 'literature', label: 'Papers', exists: false, left_out: 0, files: []},
+        {
+          owner: 'projects/test-project',
+          path: 'literature',
+          label: 'Papers',
+          exists: false,
+          left_out: 0,
+          files: [],
+        },
       ],
     }}
   />,

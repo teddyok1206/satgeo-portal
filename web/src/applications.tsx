@@ -6,12 +6,12 @@ import {entrance} from './motion/presets.ts';
 import {play} from './motion/transitions.ts';
 import {Controls} from './control.tsx';
 import {ArchivePanel} from './archive-panel.tsx';
-import {LibraryPanel, useSystemLibrary} from './library.tsx';
 import {NewTab, LaunchWarning, useWebAccess} from './web-access.tsx';
 import {
   Activity,
   ChevronRight,
   FlaskConical,
+  FolderOpen,
   Maximize2,
   Minimize2,
   MonitorPlay,
@@ -40,7 +40,7 @@ import {
   type Service,
   type State,
 } from './services.ts';
-import {Empty, Expandable, Facts, Head, Section, Select, Tabs, usePortal} from './ui.tsx';
+import {Empty, Expandable, Facts, Head, Section, Select, usePortal} from './ui.tsx';
 
 function cycleSummary(cycle: State['cycle']) {
   if (!cycle) return;
@@ -562,7 +562,19 @@ function ApplicationDetail({app}: {app: Application}) {
   useServiceInfo(service, state, app.archive ? app.title : undefined);
   return (
     <section data-application={app.id}>
-      <Head>{app.title}</Head>
+      <Head
+        actions={
+          app.project_id &&
+          catalog.projects.some((p) => p.id === app.project_id) && (
+            <a className="button" href={link('projects', app.project_id)}>
+              <FolderOpen />
+              프로젝트 {app.project_id}
+            </a>
+          )
+        }
+      >
+        {app.title}
+      </Head>
       {app.description !== note?.detail && <p>{app.description}</p>}
       <ObservationSummary app={app} />
       {data.observation &&
@@ -681,36 +693,6 @@ function ApplicationDetail({app}: {app: Application}) {
     </section>
   );
 }
-function ApplicationPage({app}: {app: Application}) {
-  const {route} = usePortal();
-  const library = useSystemLibrary(app.id, app.kind === 'system');
-  const selected = library && route.query.get('tab') === 'library' ? 'library' : 'overview';
-  // Keep one tree shape so that an opened app view survives the approval check.
-  const tabs = library && (
-    <Tabs
-      label="시스템 섹션"
-      selected={selected}
-      items={[
-        ['overview', '운영'],
-        ['library', '자료실'],
-      ]}
-    />
-  );
-  if (selected === 'overview')
-    return (
-      <>
-        {tabs}
-        <ApplicationDetail app={app} />
-      </>
-    );
-  return (
-    <>
-      {tabs}
-      <Head>{app.title}</Head>
-      <LibraryPanel owner={`systems/${app.id}`} />
-    </>
-  );
-}
 export function Applications() {
   const {route} = usePortal();
   const {data, failed} = useMonitor();
@@ -719,7 +701,7 @@ export function Applications() {
     (a) => a.kind === (system ? 'system' : 'simulation'),
   );
   const selected = items.find((a) => a.id === route.id);
-  if (selected) return <ApplicationPage key={selected.id} app={selected} />;
+  if (selected) return <ApplicationDetail key={selected.id} app={selected} />;
   return (
     <>
       <Head actions={<Retry />}>{system ? '시스템' : '시뮬레이션'}</Head>

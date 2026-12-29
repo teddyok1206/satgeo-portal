@@ -11,7 +11,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from xml.etree.ElementTree import ParseError
 
 import yaml
@@ -56,6 +56,7 @@ class Catalog:
         self.reviewed: set[str] = set()
         self.incoming: dict[str, Any] = {}
         self.links: project_links.Links | None = None
+        self.applications: list[dict[str, Any]] = []
         self.direct: dict[str, Any] = {}
         self.linked_at: str | None = None
         self.frozen = False
@@ -101,6 +102,7 @@ class Catalog:
                     for p in data["projects"]
                 ],
             )
+        data = supplement.connect(data, self.applications)
         self.data = data
         self.raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
         self.summary = (
@@ -286,6 +288,7 @@ def create_app(
             name: science.Collection(index.PORTAL, profile.root, deployment["files"], name)
             for name in deployment.get("collections", [])
         }
+        catalog.applications = roster["applications"]
         catalog.attach(collections, catalog.extra)
         science.mount(app, collections)
     if catalog.links:
@@ -566,14 +569,7 @@ def create_app(
             raise HTTPException(404, "문서를 읽을 수 없습니다.") from None
         return JSONResponse(data)
 
-    def _library_folder(kind: str, pid: str) -> Path:
-        if kind == "systems":
-            try:
-                if catalog.links:
-                    return catalog.links.system_folder(pid)
-            except (OSError, ValueError, KeyError, management.Denied):
-                pass
-            raise HTTPException(404, "자료실이 승인되지 않은 시스템입니다.")
+    def _library_folder(pid: str) -> Path:
         # Formerly frozen projects are monitored only. Their files are never listed or opened.
         if not any(p["id"] == pid for p in catalog.data["projects"]) or (
             catalog.links and pid in catalog.links.migrated
@@ -581,21 +577,24 @@ def create_app(
             raise HTTPException(404, "자료실을 사용할 수 없는 프로젝트입니다.")
         return _project_folder(pid)
 
-    @app.get("/api/library")
-    def library_systems() -> dict[str, list[str]]:
-        """List systems whose folder the deployment approved. Projects use their own link."""
-        return {"systems": sorted(catalog.links.system_folders) if catalog.links else []}
+    def _system_folder(pid: str) -> Path | None:
+        """Return the approved system folder that implements this project, if there is one."""
+        if not catalog.links or pid not in catalog.links.system_folders:
+            return None
+        try:
+            return catalog.links.system_folder(pid)
+        except (OSError, ValueError):
+            return None
 
-    @app.get("/api/library/{kind}/{pid}")
-    def library_listing(
-        kind: Literal["projects", "systems"], pid: str, request: Request
-    ) -> Response:
+    @app.get("/api/library/projects/{pid}")
+    def library_listing(pid: str, request: Request) -> Response:
         """Scan the library folders on demand. File names never enter the catalog."""
         catalog.refresh()
         if request.headers.get("x-portal-library") != "read" or request.url.query:
             raise HTTPException(403, "잘못된 자료실 요청입니다.")
         try:
-            return JSONResponse(library.listing(_library_folder(kind, pid)))
+            folder = _library_folder(pid)
+            return JSONResponse(library.project_listing(folder, _system_folder(pid)))
         except (OSError, ValueError):
             raise HTTPException(404, "자료실 폴더를 읽을 수 없습니다.") from None
 
@@ -618,7 +617,12 @@ def create_app(
             raise HTTPException(403, "포털 화면에서 다시 시도하세요.")
         catalog.refresh()
         try:
-            library.launch(_library_folder(kind, pid), doc_id, reveal=action == "reveal")
+            folder: Path | None = _library_folder(pid)
+            if kind == "systems":
+                folder = _system_folder(pid)
+            if folder is None:
+                raise FileNotFoundError("No approved system folder")
+            library.launch(folder, doc_id, reveal=action == "reveal")
         except FileNotFoundError:
             raise HTTPException(404, "파일이 없습니다. 목록을 새로고침하세요.") from None
         except (OSError, ValueError, subprocess.TimeoutExpired):

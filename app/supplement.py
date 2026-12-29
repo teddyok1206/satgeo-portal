@@ -83,6 +83,28 @@ def merge(base: Record, fresh: Record) -> Record:
     )
 
 
+def connect(data: Record, applications: list[Record]) -> Record:
+    """Attach a registered system to the project that its registration names."""
+    pairs = [
+        ("system:" + app["id"], "project:" + app["project_id"])
+        for app in applications
+        if app["kind"] == "system" and app.get("project_id")
+    ]
+    if not pairs:
+        return data
+    known = {n["id"] for n in data["graph"]["nodes"]}
+    edges = [
+        dict(source=source, target=target, type="included_in", evidence="registry")
+        for source, target in pairs
+        if {source, target} <= known
+    ]
+    if not edges:
+        return data
+    present = {(e["source"], e["target"], e["type"]) for e in data["graph"]["edges"]}
+    edges = [e for e in edges if (e["source"], e["target"], e["type"]) not in present]
+    return dict(data, graph=dict(data["graph"], edges=[*data["graph"]["edges"], *edges]))
+
+
 def direct(base: Record, fresh: Record) -> tuple[Record, dict[str, Record]]:
     """Prefer approved live declarations while retaining legacy views and provenance."""
     merged = merge(base, fresh)

@@ -53,6 +53,8 @@ import {
 import {ProjectFrame} from './frame.tsx';
 import {CriteriaTable, ProjectPlanning} from './planning.tsx';
 import {LibraryPanel} from './library.tsx';
+import {useMonitor} from './monitor.tsx';
+import {applicationPath} from './services.ts';
 import {Publications} from './publications.tsx';
 import {Browser, Figure} from './artifacts.tsx';
 import {Inspector, VisualTab, viewID} from './visualization.tsx';
@@ -276,10 +278,29 @@ export function ProjectPage({project}: {project?: Project}) {
           <Empty>연결된 기획 파일이 없습니다.</Empty>
         )
       ) : activeTab === 'library' && showTabs ? (
-        <LibraryPanel key={project.id} owner={`projects/${project.id}`} />
+        <LibraryPanel key={project.id} project={project.id} />
       ) : (
         <ProjectOverview project={project} />
       )}
+    </>
+  );
+}
+/** Apps that implement this project and are registered with the portal. */
+function ProjectApps({project}: {project: Project}) {
+  const {data} = useMonitor();
+  const apps = data.applications.filter((app) => app.project_id === project.id);
+  if (apps.length === 0) return null;
+  return (
+    <>
+      <Section>연결된 앱</Section>
+      <div className="row wrap" data-project-apps="">
+        {apps.map((app) => (
+          <a className="button" key={app.id} href={applicationPath(app)}>
+            <Glyph kind={app.kind} />
+            {app.title}
+          </a>
+        ))}
+      </div>
     </>
   );
 }
@@ -324,6 +345,7 @@ function ProjectOverview({project}: {project: Project}) {
           연구 성과
         </a>
       </div>
+      <ProjectApps project={project} />
       {related.length > 0 && (
         <>
           <Section>데이터와 연구 자원</Section>

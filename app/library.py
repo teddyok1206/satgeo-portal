@@ -173,6 +173,23 @@ def listing(folder: Path) -> Record:
     return {"project_id": folder.name, "groups": groups, "issues": list(dict.fromkeys(issues))}
 
 
+def project_listing(folder: Path, system: Path | None) -> Record:
+    """List a project together with the documents kept in its system folder."""
+    result = listing(folder)
+    parts = [("projects", folder.name, result)]
+    if system:
+        parts.append(("systems", system.name, listing(system)))
+    groups = [
+        dict(group, owner=f"{kind}/{name}")
+        for kind, name, part in parts
+        for group in part["groups"]
+        # New files belong to the project, so an absent system folder is not worth a hint.
+        if kind == "projects" or group["exists"]
+    ]
+    issues = list(dict.fromkeys(issue for *_, part in parts for issue in part["issues"]))
+    return dict(result, groups=groups, issues=issues)
+
+
 def resolve(folder: Path, doc_id: str) -> str:
     """Map an ID to a listed file or a document that planning.yaml declares."""
     for group in listing(folder)["groups"]:

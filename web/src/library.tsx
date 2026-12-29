@@ -1,11 +1,8 @@
 import {useEffect, useState} from 'react';
 import {ExternalLink, FolderOpen, RefreshCw, Search} from 'lucide-react';
 import {bytes, date} from './model.ts';
-import {findFiles, type Library, type LibrarySort} from './library-model.ts';
+import {findFiles, type Library, type LibrarySort, type Owner} from './library-model.ts';
 import {Empty, Section} from './ui.tsx';
-
-/** A project or a system, written as its folder below the research root. */
-export type Owner = `projects/${string}` | `systems/${string}`;
 
 const endpoint = (owner: Owner) => '/api/library/' + owner;
 
@@ -62,15 +59,7 @@ export function OpenButtons({owner, id, name}: {owner: Owner; id: string; name: 
   );
 }
 
-export function LibraryView({
-  owner,
-  data,
-  onRefresh,
-}: {
-  owner: Owner;
-  data: Library;
-  onRefresh: () => void;
-}) {
+export function LibraryView({data, onRefresh}: {data: Library; onRefresh: () => void}) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<LibrarySort>('name');
   const total = data.groups.reduce((n, group) => n + group.files.length, 0);
@@ -80,7 +69,7 @@ export function LibraryView({
   }));
   const shown = groups.reduce((n, group) => n + group.found.length, 0);
   return (
-    <div data-library={owner}>
+    <div data-library={data.project_id}>
       <div className="filters row wrap">
         <label className="filter row">
           <Search />
@@ -111,12 +100,12 @@ export function LibraryView({
         </p>
       ))}
       {groups.map((group) => (
-        <section key={group.path} data-library-group={group.path}>
+        <section key={group.owner + group.path} data-library-group={group.path}>
           <Section>
             {group.label} ({group.found.length})
           </Section>
           <code className="filepath">
-            {owner}/{group.path}/
+            {group.owner}/{group.path}/
           </code>
           {group.found.length > 0 ? (
             <table className="planning-table library-table">
@@ -149,7 +138,7 @@ export function LibraryView({
                       <td>{bytes(file.size)}</td>
                       <td>{date(file.modified)}</td>
                       <td>
-                        <OpenButtons owner={owner} id={file.id} name={file.name} />
+                        <OpenButtons owner={group.owner} id={file.id} name={file.name} />
                       </td>
                     </tr>
                   );
@@ -176,7 +165,8 @@ export function LibraryView({
   );
 }
 
-export function LibraryPanel({owner}: {owner: Owner}) {
+export function LibraryPanel({project}: {project: string}) {
+  const owner: Owner = `projects/${project}`;
   const [data, setData] = useState<Library | null>(null);
   const [error, setError] = useState('');
   async function refresh() {
@@ -210,25 +200,5 @@ export function LibraryPanel({owner}: {owner: Owner}) {
       </>
     );
   if (!data) return <p className="subtle">자료실을 불러오는 중…</p>;
-  return <LibraryView owner={owner} data={data} onRefresh={() => void refresh()} />;
-}
-
-/** Ask which systems the local deployment approved. Others show no library. */
-export function useSystemLibrary(id: string, enabled: boolean) {
-  const [approved, setApproved] = useState(false);
-  useEffect(() => {
-    setApproved(false);
-    if (!enabled) return;
-    let current = true;
-    fetch('/api/library', {cache: 'no-store'})
-      .then((res) => (res.ok ? res.json() : {systems: []}))
-      .then((data: {systems: string[]}) => {
-        if (current) setApproved(data.systems.includes(id));
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [id, enabled]);
-  return approved;
+  return <LibraryView data={data} onRefresh={() => void refresh()} />;
 }

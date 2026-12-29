@@ -7,7 +7,11 @@ export type LibraryFile = {
   modified: string;
 };
 
+/** The folder that holds the files, below the research root. */
+export type Owner = `projects/${string}` | `systems/${string}`;
+
 export type LibraryGroup = {
+  owner: Owner;
   path: string;
   label: string;
   exists: boolean;
