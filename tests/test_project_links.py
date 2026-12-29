@@ -236,24 +236,14 @@ def test_library_excludes_formerly_frozen_projects(
         (path / "literature").mkdir()
         (path / "literature/paper.pdf").write_bytes(b"x")
     grants = {"held-reviewed": held.stat().st_ino}
-    for name in ("free", "other"):
-        folder = links.root / "systems" / name / "datasheets"
-        folder.mkdir(parents=True, mode=0o700)
-        (folder / "manual.pdf").write_bytes(b"x")
-    system = links.root / "systems/free"
-    app = _daily_app(
-        links,
-        monkeypatch,
-        migrated_projects=grants,
-        system_folders={"free": system.stat().st_ino},
-    )
+    app = _daily_app(links, monkeypatch, migrated_projects=grants)
     policy = dict(root=str(links.root), excluded=["held"], create=True, migrated_projects=grants)
     live = Links(policy, links.folder.parents[1] / ".local")
     for pid in ("held-reviewed", "free"):
         live.edit(Change(action="register", project_id=pid), {pid})
     opened: list[tuple[str, bool]] = []
     monkeypatch.setattr(
-        api.library, "launch", lambda f, d, *, reveal: opened.append((f.parent.name, f.name))
+        api.library, "launch", lambda f, d, *, reveal: opened.append((f.name, reveal))
     )
     doc = planning.document_id("literature/paper.pdf")
     click = {"Origin": api.URL, "Sec-Fetch-Site": "same-origin", "X-Portal-Library": "open"}
@@ -276,23 +266,11 @@ def test_library_excludes_formerly_frozen_projects(
                 assert (await c.post(f"{url}/open/{doc}", headers=click)).status_code == expected
             assert (await c.post(f"/api/library/projects/free/open/{doc}")).status_code == 403
             assert (await c.post(f"/api/library/projects/free/delete/{doc}")).status_code == 403
-            read = {"X-Portal-Library": "read"}
-            library = (await c.get("/api/library/projects/free", headers=read)).json()
-            assert [(g["owner"], g["path"]) for g in library["groups"] if g["files"]] == [
-                ("projects/free", "literature"),
-                ("systems/free", "datasheets"),
-            ]
-            manual = planning.document_id("datasheets/manual.pdf")
-            for sid, expected in (("free", 200), ("other", 404), ("held-reviewed", 404)):
-                res = await c.post(f"/api/library/systems/{sid}/open/{manual}", headers=click)
-                assert res.status_code == expected
-            system.rename(system.with_name("old"))
-            (links.root / "systems/other").rename(system)
-            res = await c.post(f"/api/library/systems/free/open/{manual}", headers=click)
-            assert res.status_code == 404  # A replacement folder needs fresh approval.
+            res = await c.post(f"/api/library/systems/free/open/{doc}", headers=click)
+            assert res.status_code == 403  # Apps have no separate library.
 
     asyncio.run(run())
-    assert opened == [("projects", "free"), ("systems", "free")]
+    assert opened == [("free", False)]
 
 
 def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -574,15 +552,23 @@ def test_imported_bookmarks_require_pinned_revision() -> None:
 
 
 def test_registration_connects_a_system_to_its_project() -> None:
-    nodes = [{"id": "project:radio"}, {"id": "system:radio"}, {"id": "system:lone"}]
-    data = {"graph": {"nodes": nodes, "edges": []}}
+    nodes = [
+        {"id": "project:radio", "path": "projects/radio"},
+        {"id": "system:radio", "path": "systems/radio"},
+        {"id": "system:lone", "path": "systems/lone"},
+    ]
+    entries = [{"path": "projects/radio"}, {"path": "systems/radio"}, {"path": "systems/lone"}]
+    data = {"graph": {"nodes": nodes, "edges": []}, "storage": [{"id": "ssd", "entries": entries}]}
     apps = [
-        {"id": "radio", "kind": "system", "project_id": "radio"},
-        {"id": "lone", "kind": "system"},
-        {"id": "gone", "kind": "system", "project_id": "radio"},
+        {"id": "radio", "kind": "system", "path": "projects/radio/app", "project_id": "radio"},
+        {"id": "lone", "kind": "system", "path": "systems/lone"},
+        {"id": "gone", "kind": "system", "path": "projects/gone", "project_id": "radio"},
     ]
     linked = supplement.connect(data, apps)
     edge = dict(source="system:radio", target="project:radio", type="included_in")
     assert linked["graph"]["edges"] == [dict(edge, evidence="registry")]
-    assert supplement.connect(linked, apps)["graph"]["edges"] == linked["graph"]["edges"]
-    assert data["graph"]["edges"] == []
+    paths = [n["path"] for n in linked["graph"]["nodes"]]
+    assert paths == ["projects/radio", "projects/radio/app", "systems/lone"]
+    assert linked["storage"][0]["entries"] == [entries[0], entries[2]]
+    assert supplement.connect(linked, apps) == linked
+    assert data["graph"]["edges"] == [] and nodes[1]["path"] == "systems/radio"

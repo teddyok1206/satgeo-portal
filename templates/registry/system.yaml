@@ -3,10 +3,11 @@ schema_version: 1
 applications:
   - id: example-system
     kind: system
+    project_id: example-system
     title: Example System
-    description: 독립 로컬 앱
-    path: systems/example-system
-    documentation: systems/example-system/README.md
+    description: 프로젝트가 구현한 로컬 앱
+    path: projects/example-system
+    documentation: projects/example-system/README.md
     service_id: example-system-web
 services:
   - id: example-system-web
@@ -14,7 +15,7 @@ services:
     type: web
     title: Example System UI
     description: 테스트 웹 화면
-    cwd: systems/example-system
+    cwd: projects/example-system
     environment: Python
     host: 127.0.0.1
     port: 19001
@@ -26,4 +27,4 @@ services:
     permissions: [observe]
     interval: 30
     timeout: 2
-    documentation: systems/example-system/README.md
+    documentation: projects/example-system/README.md

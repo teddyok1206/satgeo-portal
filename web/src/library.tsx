@@ -1,20 +1,28 @@
 import {useEffect, useState} from 'react';
 import {ExternalLink, FolderOpen, RefreshCw, Search} from 'lucide-react';
 import {bytes, date} from './model.ts';
-import {findFiles, type Library, type LibrarySort, type Owner} from './library-model.ts';
+import {findFiles, type Library, type LibrarySort} from './library-model.ts';
 import {Empty, Section} from './ui.tsx';
 
-const endpoint = (owner: Owner) => '/api/library/' + owner;
+const endpoint = (project: string) => '/api/library/projects/' + project;
 
 /** Ask this Mac to open a listed file. The server accepts document IDs only. */
-export function OpenButtons({owner, id, name}: {owner: Owner; id: string; name: string}) {
+export function OpenButtons({
+  project,
+  id,
+  name,
+}: {
+  project: string;
+  id: string;
+  name: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function run(action: 'open' | 'reveal') {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch(`${endpoint(owner)}/${action}/${id}`, {
+      const res = await fetch(`${endpoint(project)}/${action}/${id}`, {
         method: 'POST',
         headers: {'X-Portal-Library': action},
       });
@@ -100,12 +108,12 @@ export function LibraryView({data, onRefresh}: {data: Library; onRefresh: () => 
         </p>
       ))}
       {groups.map((group) => (
-        <section key={group.owner + group.path} data-library-group={group.path}>
+        <section key={group.path} data-library-group={group.path}>
           <Section>
             {group.label} ({group.found.length})
           </Section>
           <code className="filepath">
-            {group.owner}/{group.path}/
+            projects/{data.project_id}/{group.path}/
           </code>
           {group.found.length > 0 ? (
             <table className="planning-table library-table">
@@ -138,7 +146,11 @@ export function LibraryView({data, onRefresh}: {data: Library; onRefresh: () => 
                       <td>{bytes(file.size)}</td>
                       <td>{date(file.modified)}</td>
                       <td>
-                        <OpenButtons owner={group.owner} id={file.id} name={file.name} />
+                        <OpenButtons
+                          project={data.project_id}
+                          id={file.id}
+                          name={file.name}
+                        />
                       </td>
                     </tr>
                   );
@@ -166,12 +178,11 @@ export function LibraryView({data, onRefresh}: {data: Library; onRefresh: () => 
 }
 
 export function LibraryPanel({project}: {project: string}) {
-  const owner: Owner = `projects/${project}`;
   const [data, setData] = useState<Library | null>(null);
   const [error, setError] = useState('');
   async function refresh() {
     try {
-      const res = await fetch(endpoint(owner), {
+      const res = await fetch(endpoint(project), {
         headers: {'X-Portal-Library': 'read'},
         cache: 'no-store',
       });
@@ -188,7 +199,7 @@ export function LibraryPanel({project}: {project: string}) {
     // Files are usually added in Finder, so look again when the user comes back.
     window.addEventListener('focus', update);
     return () => window.removeEventListener('focus', update);
-  }, [owner]);
+  }, [project]);
   if (error)
     return (
       <>

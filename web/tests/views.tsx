@@ -32,7 +32,6 @@ const library = renderToStaticMarkup(
       issues: [],
       groups: [
         {
-          owner: 'projects/test-project',
           path: 'datasheets',
           label: 'Datasheets',
           exists: true,
@@ -49,7 +48,6 @@ const library = renderToStaticMarkup(
           ],
         },
         {
-          owner: 'projects/test-project',
           path: 'literature',
           label: 'Papers',
           exists: false,

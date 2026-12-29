@@ -21,9 +21,7 @@ from app import contract, planning, safe
 Record = dict[str, Any]
 NAME = "library.yaml"
 DEFAULTS = {"literature": "논문·문헌", "datasheets": "데이터시트·견적"}
-ACTION = re.compile(
-    r"/api/library/(?:projects|systems)/[a-z0-9-]{1,96}/(?:open|reveal)/[0-9a-f]{16}"
-)
+ACTION = re.compile(r"/api/library/projects/[a-z0-9-]{1,96}/(?:open|reveal)/[0-9a-f]{16}")
 MAX_FILES = 2000
 MAX_DEPTH = 6
 VALIDATOR = Draft202012Validator(
@@ -171,23 +169,6 @@ def listing(folder: Path) -> Record:
             {"path": path, "label": label, "exists": exists, "files": files, "left_out": left_out}
         )
     return {"project_id": folder.name, "groups": groups, "issues": list(dict.fromkeys(issues))}
-
-
-def project_listing(folder: Path, system: Path | None) -> Record:
-    """List a project together with the documents kept in its system folder."""
-    result = listing(folder)
-    parts = [("projects", folder.name, result)]
-    if system:
-        parts.append(("systems", system.name, listing(system)))
-    groups = [
-        dict(group, owner=f"{kind}/{name}")
-        for kind, name, part in parts
-        for group in part["groups"]
-        # New files belong to the project, so an absent system folder is not worth a hint.
-        if kind == "projects" or group["exists"]
-    ]
-    issues = list(dict.fromkeys(issue for *_, part in parts for issue in part["issues"]))
-    return dict(result, groups=groups, issues=issues)
 
 
 def resolve(folder: Path, doc_id: str) -> str:

@@ -84,25 +84,38 @@ def merge(base: Record, fresh: Record) -> Record:
 
 
 def connect(data: Record, applications: list[Record]) -> Record:
-    """Attach a registered system to the project that its registration names."""
-    pairs = [
-        ("system:" + app["id"], "project:" + app["project_id"])
+    """Attach a registered system to the project that its registration names.
+
+    The registration also states where the system is now. A frozen snapshot may
+    still name the folder that it had before it moved into its project.
+    """
+    owned = {
+        "system:" + app["id"]: app
         for app in applications
         if app["kind"] == "system" and app.get("project_id")
-    ]
-    if not pairs:
+    }
+    if not owned:
         return data
-    known = {n["id"] for n in data["graph"]["nodes"]}
+    graph = data["graph"]
+    known = {n["id"] for n in graph["nodes"]}
+    present = {(e["source"], e["target"], e["type"]) for e in graph["edges"]}
     edges = [
         dict(source=source, target=target, type="included_in", evidence="registry")
-        for source, target in pairs
-        if {source, target} <= known
+        for source, app in owned.items()
+        if {source, target := "project:" + app["project_id"]} <= known
+        and (source, target, "included_in") not in present
     ]
-    if not edges:
-        return data
-    present = {(e["source"], e["target"], e["type"]) for e in data["graph"]["edges"]}
-    edges = [e for e in edges if (e["source"], e["target"], e["type"]) not in present]
-    return dict(data, graph=dict(data["graph"], edges=[*data["graph"]["edges"], *edges]))
+    nodes = [
+        dict(n, path=owned[n["id"]]["path"]) if n["id"] in owned else n for n in graph["nodes"]
+    ]
+    former = {n["path"] for n in graph["nodes"] if n["id"] in owned and n.get("path")}
+    current = {app["path"] for app in owned.values()}
+    storage = [
+        dict(s, entries=[e for e in s["entries"] if e["path"] not in former - current])
+        for s in data.get("storage", [])
+    ]
+    graph = dict(graph, nodes=nodes, edges=[*graph["edges"], *edges])
+    return dict(data, graph=graph, storage=storage)
 
 
 def direct(base: Record, fresh: Record) -> tuple[Record, dict[str, Record]]:

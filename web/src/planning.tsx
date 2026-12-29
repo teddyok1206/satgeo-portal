@@ -155,7 +155,7 @@ function ItemFiles({project, files}: {project: string; files?: PlanningDocument[
           <FileText />
           <strong>{file.title}</strong>
           {file.openable ? (
-            <OpenButtons owner={`projects/${project}`} id={file.id} name={file.title} />
+            <OpenButtons project={project} id={file.id} name={file.title} />
           ) : (
             <span>· {file.exists ? '열 수 없는 형식' : '파일 없음'}</span>
           )}
@@ -418,11 +418,7 @@ export function ProjectPlanning({project}: {project: Project}) {
                           <code>{item.path}</code>
                         </button>
                         {item.openable && (
-                          <OpenButtons
-                            owner={`projects/${project.id}`}
-                            id={item.id}
-                            name={item.title}
-                          />
+                          <OpenButtons project={project.id} id={item.id} name={item.title} />
                         )}
                       </span>
                     ) : (
@@ -435,11 +431,7 @@ export function ProjectPlanning({project}: {project: Project}) {
                         <strong>{item.title}</strong>
                         <code>{item.path}</code>
                         {item.openable ? (
-                          <OpenButtons
-                            owner={`projects/${project.id}`}
-                            id={item.id}
-                            name={item.title}
-                          />
+                          <OpenButtons project={project.id} id={item.id} name={item.title} />
                         ) : (
                           <span>· {item.note || '미리보기 없음'}</span>
                         )}
