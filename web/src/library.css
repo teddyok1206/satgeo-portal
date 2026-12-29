@@ -13,3 +13,9 @@
 .library-table td:not(:first-child) {
   white-space: nowrap;
 }
+
+@media (min-width: 900px) {
+  .library-table .library-actions {
+    flex-wrap: nowrap;
+  }
+}

@@ -213,10 +213,12 @@ export function LibraryPanel({owner}: {owner: Owner}) {
   return <LibraryView owner={owner} data={data} onRefresh={() => void refresh()} />;
 }
 
-/** Shown only for systems that the local deployment approved. */
-export function SystemLibrary({id}: {id: string}) {
+/** Ask which systems the local deployment approved. Others show no library. */
+export function useSystemLibrary(id: string, enabled: boolean) {
   const [approved, setApproved] = useState(false);
   useEffect(() => {
+    setApproved(false);
+    if (!enabled) return;
     let current = true;
     fetch('/api/library', {cache: 'no-store'})
       .then((res) => (res.ok ? res.json() : {systems: []}))
@@ -227,12 +229,6 @@ export function SystemLibrary({id}: {id: string}) {
     return () => {
       current = false;
     };
-  }, [id]);
-  if (!approved) return null;
-  return (
-    <>
-      <Section>자료실</Section>
-      <LibraryPanel owner={`systems/${id}`} />
-    </>
-  );
+  }, [id, enabled]);
+  return approved;
 }
