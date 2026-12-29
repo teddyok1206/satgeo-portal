@@ -11,6 +11,7 @@ ROOT_FILES = {
     "AGENTS.md",
     "README.md",
     "CHANGELOG.md",
+    "LICENSE",
     "VERSION",
     "Makefile",
     ".gitignore",

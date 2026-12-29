@@ -15,6 +15,8 @@ def test_repository_boundary() -> None:
         "demo/projects/demo/experiments/DEMO-002_curve/runs/r02/curve.svg",
     ):
         assert audit.allowed(name)
+    assert audit.allowed("LICENSE")
+    assert not audit.allowed("docs/LICENSE")
     for name in (
         "../README.md",
         "web/src/registry.generated.ts",
