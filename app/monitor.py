@@ -45,8 +45,9 @@ def _listener(port: int, timeout: float) -> int | None:
     """Inspect one port only, refusing multiple owners or incomplete information."""
     if type(port) is not int or not 1024 <= port <= 65535:
         raise _Unverified("등록 포트 오류")
+    # -b -w: never stat mounted volumes. One stalled external disk would block every check.
     outcome = subprocess.run(
-        [LSOF, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fp"],
+        [LSOF, "-b", "-w", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fp"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=timeout,

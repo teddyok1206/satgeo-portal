@@ -66,9 +66,9 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return proc
 
     def command(argv: list[str], **kwargs: object):
-        assert argv[:2] == [monitor.LSOF, "-nP"]
-        assert argv[2] in {"-iTCP:19001", "-iTCP:19003"}
-        assert argv[3:] == ["-sTCP:LISTEN", "-Fp"]
+        assert argv[:4] == [monitor.LSOF, "-b", "-w", "-nP"]
+        assert argv[4] in {"-iTCP:19001", "-iTCP:19003"}
+        assert argv[5:] == ["-sTCP:LISTEN", "-Fp"]
         assert kwargs["timeout"] <= 1 and not kwargs.get("shell")
         rig.commands.append(argv)
         return subprocess.CompletedProcess(argv, rig.code, rig.stdout, rig.stderr)
