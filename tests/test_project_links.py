@@ -231,15 +231,19 @@ def test_library_excludes_formerly_frozen_projects(
     from app import planning, workflow
 
     held, free = links.parent / "held-reviewed", links.parent / "free"
-    for path in (held, free):
+    released = links.parent / "held-finished"
+    for path in (held, free, released):
         workflow.initialize(path, "Study", False)
         (path / "literature").mkdir()
         (path / "literature/paper.pdf").write_bytes(b"x")
     grants = {"held-reviewed": held.stat().st_ino}
-    app = _daily_app(links, monkeypatch, migrated_projects=grants)
-    policy = dict(root=str(links.root), excluded=["held"], create=True, migrated_projects=grants)
+    access = dict(
+        migrated_projects=grants, released_projects={"held-finished": released.stat().st_ino}
+    )
+    app = _daily_app(links, monkeypatch, **access)
+    policy = dict(root=str(links.root), excluded=["held"], create=True, **access)
     live = Links(policy, links.folder.parents[1] / ".local")
-    for pid in ("held-reviewed", "free"):
+    for pid in ("held-reviewed", "free", "held-finished"):
         live.edit(Change(action="register", project_id=pid), {pid})
     opened: list[tuple[str, bool]] = []
     monkeypatch.setattr(
@@ -255,11 +259,11 @@ def test_library_excludes_formerly_frozen_projects(
         ):
             for _ in range(100):
                 found = {p["id"] for p in (await c.get("/api/catalog")).json()["projects"]}
-                if {"held-reviewed", "free"} <= found:
+                if {"held-reviewed", "free", "held-finished"} <= found:
                     break
                 await asyncio.sleep(0.05)
-            assert {"held-reviewed", "free"} <= found
-            for pid, expected in (("held-reviewed", 404), ("free", 200)):
+            assert {"held-reviewed", "free", "held-finished"} <= found
+            for pid, expected in (("held-reviewed", 404), ("free", 200), ("held-finished", 200)):
                 url = f"/api/library/projects/{pid}"
                 read = await c.get(url, headers={"X-Portal-Library": "read"})
                 assert read.status_code == expected
@@ -270,7 +274,7 @@ def test_library_excludes_formerly_frozen_projects(
             assert res.status_code == 403  # Apps have no separate library.
 
     asyncio.run(run())
-    assert opened == [("free", False)]
+    assert opened == [("free", False), ("held-finished", False)]
 
 
 def test_profile_endpoints(links: Links, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -505,6 +509,37 @@ def test_migration_approves_one_folder_not_its_namespace(links: Links) -> None:
     live.edit(Change(action="remove", project_id=pid), set())
     with pytest.raises(ValueError):
         live.edit(Change(action="register", project_id=pid), set())
+
+
+def test_released_project_is_pinned_but_works_like_any_other(links: Links) -> None:
+    """Lifting a hold opens one exact folder, never the protected word."""
+    from app import workflow
+
+    pid = "held-finished"
+    path = links.parent / pid
+    workflow.initialize(path, "Finished", False)
+    policy = dict(
+        root=str(links.root),
+        excluded=["held"],
+        create=True,
+        released_projects={pid: path.stat().st_ino},
+        edit_frames=True,
+    )
+    live = Links(policy, links.folder.parent)
+    with pytest.raises(management.Denied):
+        live.edit(Change(action="create", project_id=pid, title="No"), set())
+    live.edit(Change(action="register", project_id=pid), {pid})
+    assert live.active() == (pid,) and pid not in live.migrated
+    assert live.manuscript(pid)[0] == path
+    with pytest.raises(management.Denied):
+        live.inspect("held-other")
+    with pytest.raises(ValueError):
+        Links(dict(policy, migrated_projects=policy["released_projects"]), links.folder.parent)
+    with pytest.raises(ValueError):
+        Links(dict(policy, released_projects={"free": 1}), links.folder.parent)
+    path.rename(links.parent / "old")
+    workflow.initialize(path, "Wrong", False)
+    assert not live.active()
 
 
 def test_migration_preserves_frozen_graph_and_conflict_checks() -> None:

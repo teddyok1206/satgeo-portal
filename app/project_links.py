@@ -84,6 +84,7 @@ class Links:
             "frame_folders",
             "edit_frames",
             "migrated_projects",
+            "released_projects",
         }:
             raise ValueError("Invalid workspace policy")
         self.root = settings.local_root(config["root"])
@@ -107,15 +108,22 @@ class Links:
         # Exact folder identities for formerly frozen projects. They can be
         # monitored only, never created or edited through this exception.
         self.migrated: dict[str, int] = config.get("migrated_projects", {})
-        if not isinstance(self.migrated, dict) or any(
-            not isinstance(pid, str)
-            or type(ino) is not int
-            or ino <= 0
-            or not any(word in pid.replace("-", "") for word in self.denied)
-            for pid, ino in self.migrated.items()
-        ):
-            raise ValueError("Invalid migrated project identity")
-        for pid in self.migrated:
+        # The owner lifted the hold on these folders. Only their name still matches a
+        # protected word, so they work like any other registered project.
+        self.released: dict[str, int] = config.get("released_projects", {})
+        for group in (self.migrated, self.released):
+            if not isinstance(group, dict) or any(
+                not isinstance(pid, str)
+                or type(ino) is not int
+                or ino <= 0
+                or not any(word in pid.replace("-", "") for word in self.denied)
+                for pid, ino in group.items()
+            ):
+                raise ValueError("Invalid migrated project identity")
+        if self.migrated.keys() & self.released.keys():
+            raise ValueError("A project is either monitored only or released")
+        self.reviewed = {**self.migrated, **self.released}
+        for pid in self.reviewed:
             self.check_id(pid)
         self.frames_enabled = "frame_folders" in config or config.get("edit_frames") is True
         self.frame_folders = config.get("frame_folders", {})
@@ -143,7 +151,7 @@ class Links:
             or not workflow.PROJECT.fullmatch(pid)
             or len(pid) > 96
             or (
-                pid not in self.migrated
+                pid not in self.reviewed
                 and any(token in pid.replace("-", "") for token in self.denied)
             )
             or not contract.visible(pid)
@@ -183,14 +191,14 @@ class Links:
             raise ValueError("Project root changed")
         path = self.parent / pid
         dev, ino = _identity(path)
-        if pid in self.migrated and self.migrated[pid] != ino:
+        if pid in self.reviewed and self.reviewed[pid] != ino:
             raise ValueError("Migrated folder changed")
         if dev != self.identity[0]:
             raise ValueError("Volume changed")
         try:
             meta = contract.read_record(path, "project.yaml")
         except FileNotFoundError:
-            if pid in self.migrated:
+            if pid in self.reviewed:
                 raise ValueError("Missing migrated project declaration") from None
             return dict(inode=ino, declared=False, enabled=True)
         title = meta.get("title")
@@ -252,7 +260,7 @@ class Links:
                     raise management.Denied("이미 등록됐거나 등록 한도에 도달했습니다.")
                 if action == "create":
                     title = request.title.strip()
-                    if not self.create or pid in known or pid in self.migrated:
+                    if not self.create or pid in known or pid in self.reviewed:
                         raise management.Denied("생성이 허용되지 않거나 이미 등록된 ID입니다.")
                     if (
                         not title
